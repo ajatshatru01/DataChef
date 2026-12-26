@@ -55,6 +55,21 @@ def render_finding_card(finding: Finding, expanded: bool = True) -> None:
             "Potential unverified numerical claims: "
             + ", ".join(finding.unverified_numerical_claims)
         )
+    if finding.numerical_claims:
+        with st.expander(f"✅ Verified Numerical Claims ({len(finding.numerical_claims)})", expanded=False):
+            st.dataframe(
+                [
+                    {
+                        "Metric": c.metric_name,
+                        "Value": c.value,
+                        "Unit": c.unit or "",
+                        "Source Call ID": c.source_call_id,
+                        "Result Path": c.result_path,
+                    }
+                    for c in finding.numerical_claims
+                ],
+                width="stretch",
+            )
 
     # Tabs for Evidence & Visuals, Interpretation, Limitations, Audit Trail
     tab_evidence, tab_interp, tab_limits, tab_audit = st.tabs(

@@ -17,9 +17,9 @@ Each numbered item is a suggested reviewable change. Start with the contracts. G
 
 ### 1. Define tasks, evidence and errors
 
-- [ ] Write `error-taxonomy.md` and `benchmark-specification.md`. Distinguish unsupported values, wrong columns, groups, periods, operations, units, denominators, missing citations and failed executions. Treat accidental correctness as an outcome that can accompany several errors.
-- [ ] Add versioned models in `schemas/task.py`, `schemas/evidence.py` and `schemas/evaluation.py`. Separate public questions and input tables from evaluator-only keys, variant labels, lineage and reference computations.
-- [ ] Specify units, precision, missing-value handling, interval endpoints, acceptable equivalent expressions, abstentions and malformed output. Store the displayed answer separately from the structured citation.
+- [x] Write `error-taxonomy.md` and `benchmark-specification.md`. Distinguish unsupported values, wrong columns, groups, periods, operations, units, denominators, missing citations and failed executions. Treat accidental correctness as an outcome that can accompany several errors.
+- [x] Add versioned models in `schemas/task.py`, `schemas/evidence.py` and `schemas/evaluation.py`. Separate public questions and input tables from evaluator-only keys, variant labels, lineage and reference computations.
+- [x] Specify units, precision, missing-value handling, interval endpoints, acceptable equivalent expressions, abstentions and malformed output. Store the displayed answer separately from the structured citation.
 
 **Acceptance.** Round-trip valid examples. Reject invalid references and nonfinite results. A serialization test proves that model inputs contain no answer keys or intervention labels.
 

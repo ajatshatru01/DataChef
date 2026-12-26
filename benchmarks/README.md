@@ -2,6 +2,8 @@
 
 [Implementation plan](implementation-plan.md) · [Study protocol](study-protocol.md) · [Literature review](literature-review.md)
 [Benchmark specification](benchmark-specification.md) · [Error taxonomy](error-taxonomy.md)
+[Generate development tables and review scenario drafts](generators/README.md)
+
 
 
 Working paper title — *Right by Coincidence? Testing Evidence Attribution in Data Analysis Agents with Matched Table Interventions*

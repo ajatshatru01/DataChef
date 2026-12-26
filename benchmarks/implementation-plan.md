@@ -25,9 +25,10 @@ Each numbered item is a suggested reviewable change. Start with the contracts. G
 
 ### 2. Generate 36 development tasks
 
-- [ ] Cross mean, sum, count and proportion with column, subgroup and time-window selection. Define count as non-null values in scope and proportion as qualifying observations divided by eligible observations. Specify the predicate and eligibility in each question. Reject empty denominators.
-- [ ] In `generators/`, build one seeded triplet per family. Keep question and schema fixed. Counterbalance column order and edit direction across families. Compute references independently of DataChef and hash inputs for reproducibility.
-- [ ] Store each family together. Reserve different templates and source tables for held-out evaluation. Check table lineage and near duplicates before splitting.
+- [x] Cross mean, sum, count and proportion with column, subgroup and time-window selection. Define count as non-null values in scope and proportion as qualifying observations divided by eligible observations. Specify the predicate and eligibility in each question. Reject empty denominators.
+- [x] In `generators/`, build one seeded triplet per family. Keep question and schema fixed. Counterbalance column order and edit direction across families. Compute references independently of DataChef and hash inputs for reproducibility.
+- [x] Store each development family together by lineage.
+- [ ] Before held-out collection, reserve different templates and source tables and check near duplicates across splits.
 
 | Example question asks for mean profit | Profit | Sales | Expected |
 |---|---:|---:|---:|

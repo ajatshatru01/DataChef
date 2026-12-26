@@ -117,7 +117,6 @@ class FindingComposer:
         verified_claims, unverified_claims, claim_notes = _verify_and_collect_claims(
             prose_text=f"{conclusion}\n{interpretation}",
             declared_claims=draft.numerical_claims if draft is not None else [],
-            successful_records=successful_records,
             record_by_id=record_by_id,
         )
         limitations.extend(claim_notes)
@@ -291,7 +290,6 @@ _NAMED_LIST_KEYS = ("group", "column", "value", "col_a", "row_val")
 def _verify_and_collect_claims(
     prose_text: str,
     declared_claims: list[NumericalClaim],
-    successful_records: list[ToolCallRecord],
     record_by_id: dict[str, ToolCallRecord],
 ) -> tuple[list[NumericalClaim], list[str], list[str]]:
     """
@@ -300,13 +298,11 @@ def _verify_and_collect_claims(
 
     - When ``declared_claims`` is non-empty, each claim must match an existing
       ``source_call_id``, a resolvable numeric ``result_path``, and its stored
-      numeric value within tolerance. Prose numbers not covered by a verified
-      claim are flagged as unverified (strict provenance mode).
+      numeric value within tolerance/unit rules. Prose numbers not covered by a
+      verified claim are flagged as unverified.
     - When ``declared_claims`` is empty (legacy text or draft omitting claims),
-      prose numbers are matched against structured numeric leaves in
-      ``result_data`` (with ``result_summary`` fallback only for records that
-      carry no ``result_data``) and matching leaves are emitted as verified
-      ``NumericalClaim`` records.
+      numerical provenance is never inferred from coincidental matches; all
+      numbers appearing in prose are flagged as unverified.
     """
     verified_claims: list[NumericalClaim] = []
     unverified: list[str] = []
@@ -350,71 +346,15 @@ def _verify_and_collect_claims(
             )
         return verified_claims, unverified, notes
 
-    # Legacy / undeclared mode: match prose numbers against structured result_data leaves
-    leaves: list[tuple[str, str, str, int | float]] = []  # (call_id, path, metric_name, value)
-    summary_only_values: list[int | float] = []
-    for record in successful_records:
-        if record.result_data:
-            leaves.extend(_extract_numeric_leaves(record.result_data, record.call_id))
-        elif record.result_summary:
-            for token in _NUMBER_RE.findall(record.result_summary):
-                val = _number_value(token)
-                if val is not None:
-                    summary_only_values.append(val)
-
+    # Never infer numerical provenance from coincidental matches.
     for token in _NUMBER_RE.findall(prose_text):
-        value = _number_value(token)
-        if value is None:
-            continue
-        unit = "%" if token.endswith("%") else None
-        raw_decimals = _token_decimal_places(token)
-        matched_leaf = next(
-            (
-                leaf
-                for leaf in leaves
-                if _numeric_match(
-                    claimed=value,
-                    resolved=leaf[3],
-                    unit=unit,
-                    metric_key=leaf[2],
-                    claimed_decimals=raw_decimals,
-                )
-            ),
-            None,
-        )
-        if matched_leaf is not None:
-            call_id, path, metric_name, leaf_val = matched_leaf
-            key = (call_id, path, float(leaf_val), unit or "")
-            if key not in seen_claim_keys:
-                seen_claim_keys.add(key)
-                verified_claims.append(
-                    NumericalClaim(
-                        metric_name=metric_name,
-                        value=float(leaf_val),
-                        unit=unit,
-                        source_call_id=call_id,
-                        result_path=path,
-                    )
-                )
-            continue
-        if any(
-            _numeric_match(
-                claimed=value,
-                resolved=sv,
-                unit=unit,
-                metric_key="",
-                claimed_decimals=raw_decimals,
-            )
-            for sv in summary_only_values
-        ):
-            continue
-        if token not in unverified:
+        if _number_value(token) is not None and token not in unverified:
             unverified.append(token)
 
     if unverified:
         notes.append(
-            "Potential unverified numerical claim(s) were not found in this "
-            f"investigation's tool results: {', '.join(unverified)}."
+            "Numerical claims without explicit source references "
+            "could not be verified."
         )
     return verified_claims, unverified, notes
 
@@ -507,35 +447,6 @@ def _match_named_list_item(items: list[Any], segment: str) -> dict[str, Any] | N
             if key in item and str(item[key]) == segment:
                 return item
     return None
-
-
-def _extract_numeric_leaves(
-    node: Any,
-    call_id: str,
-    path_parts: tuple[str, ...] = (),
-) -> list[tuple[str, str, str, int | float]]:
-    """
-    Walk *node* and yield ``(call_id, result_path, metric_name, numeric_value)``
-    for every finite non-boolean numeric leaf (preserving ``int`` vs ``float``).
-    """
-    leaves: list[tuple[str, str, str, int | float]] = []
-    if isinstance(node, dict):
-        for key, value in node.items():
-            leaves.extend(_extract_numeric_leaves(value, call_id, (*path_parts, str(key))))
-    elif isinstance(node, list):
-        for idx, item in enumerate(node):
-            segment = str(idx)
-            if isinstance(item, dict):
-                for key in _NAMED_LIST_KEYS:
-                    if key in item and item[key] is not None and "." not in str(item[key]):
-                        segment = str(item[key])
-                        break
-            leaves.extend(_extract_numeric_leaves(item, call_id, (*path_parts, segment)))
-    elif not isinstance(node, bool) and isinstance(node, (int, float)) and math.isfinite(float(node)) and path_parts:
-        path = ".".join(path_parts)
-        metric_name = path_parts[-1]
-        leaves.append((call_id, path, metric_name, node))
-    return leaves
 
 
 def _find_unmatched_tokens(

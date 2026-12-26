@@ -1,0 +1,12 @@
+[
+  {"domain":"ecommerce","first":"packing_minutes","second":"picking_minutes","unit":"minutes"},
+  {"domain":"banking","first":"application_review_minutes","second":"document_check_minutes","unit":"minutes"},
+  {"domain":"retail","first":"shirts_sold","second":"jackets_sold","unit":"items"},
+  {"domain":"manufacturing","first":"valves_produced","second":"pumps_produced","unit":"items"},
+  {"domain":"logistics","first":"loading_minutes","second":"unloading_minutes","unit":"minutes"},
+  {"domain":"education","first":"reading_minutes","second":"practice_minutes","unit":"minutes"},
+  {"domain":"energy","first":"solar_output_kwh","second":"wind_output_kwh","unit":"kWh"},
+  {"domain":"telecommunications","first":"inbound_calls","second":"outbound_calls","unit":"calls"},
+  {"domain":"transportation","first":"boarding_passengers","second":"alighting_passengers","unit":"passengers"},
+  {"domain":"sports","first":"training_minutes","second":"recovery_minutes","unit":"minutes"}
+]

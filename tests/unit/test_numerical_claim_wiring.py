@@ -10,6 +10,7 @@ from pathlib import Path
 from datachef.agent.finding_composer import FindingComposer
 from datachef.context.models import (
     DatasetProfile,
+    Finding,
     FindingDraft,
     InvestigationState,
     NumericalClaim,
@@ -149,7 +150,8 @@ def test_composer_flags_invalid_declared_claims_and_undeclared_prose_numbers() -
     assert "99%" in finding.unverified_numerical_claims
 
 
-def test_composer_legacy_mode_extracts_verified_claims_from_result_data() -> None:
+def test_composer_legacy_mode_marks_undeclared_numbers_unverified() -> None:
+    """Matching values without declared numerical_claims must never be implicitly verified."""
     state, _ = _state_with_group_stats()
     finding = FindingComposer().compose(
         state=state,
@@ -161,11 +163,112 @@ def test_composer_legacy_mode_extracts_verified_claims_from_result_data() -> Non
         temperature=0.0,
     )
 
-    assert len(finding.numerical_claims) == 1
-    assert finding.numerical_claims[0].source_call_id == "call-grp-1"
-    assert finding.numerical_claims[0].result_path == "groups.East.mean"
-    assert finding.numerical_claims[0].value == 150.25
-    assert finding.unverified_numerical_claims == ["777"]
+    assert finding.numerical_claims == []
+    assert finding.unverified_numerical_claims == ["150.25", "777"]
+    assert any(
+        "Numerical claims without explicit source references could not be verified." in lim
+        for lim in finding.limitations
+    )
+
+
+def test_matching_value_in_summary_only_is_unverified() -> None:
+    """Values appearing only in result_summary (empty result_data) must stay unverified."""
+    state = InvestigationState(session_id="summary-only-session")
+    state.add_tool_record(
+        ToolCallRecord(
+            call_id="call-summary-only",
+            turn_index=1,
+            tool_name="get_column_stats",
+            arguments={"columns": ["sales"]},
+            result_data={},
+            result_summary="East mean sales is 150.25.",
+        )
+    )
+
+    legacy_finding = FindingComposer().compose(
+        state=state,
+        question="East mean?",
+        trigger="conversational",
+        final_response_content="CONCLUSION: East mean is 150.25.",
+        model_id="test",
+        provider="test",
+        temperature=0.0,
+    )
+    assert legacy_finding.numerical_claims == []
+    assert legacy_finding.unverified_numerical_claims == ["150.25"]
+
+    declared_finding = FindingComposer().compose(
+        state=state,
+        question="East mean?",
+        trigger="conversational",
+        final_response_content=json.dumps({
+            "conclusion": "East mean is 150.25.",
+            "numerical_claims": [
+                {
+                    "metric_name": "east_mean",
+                    "value": 150.25,
+                    "source_call_id": "call-summary-only",
+                    "result_path": "groups.East.mean",
+                }
+            ],
+        }),
+        model_id="test",
+        provider="test",
+        temperature=0.0,
+    )
+    assert declared_finding.numerical_claims == []
+    assert any("not found" in msg for msg in declared_finding.unverified_numerical_claims)
+
+
+def test_legacy_finding_record_loaded_from_storage_remains_readable() -> None:
+    """An existing NDJSON record written without numerical_claims loads cleanly."""
+    record_dir = Path(".pytest-records") / str(uuid.uuid4())
+    record_dir.mkdir(parents=True)
+    legacy_record = {
+        "record_id": "legacy-rec-1",
+        "session_id": "legacy-session",
+        "dataset_fingerprint": "sha256:legacy",
+        "trigger": "conversational",
+        "question": "Average sales?",
+        "tool_calls": [],
+        "conclusion": "Average sales is 150.25.",
+        "interpretation": "",
+        "limitations": [],
+        "unverified_numerical_claims": ["150.25"],
+        "model_config": {"model_id": "test", "provider": "test", "temperature": 0.2},
+        "hit_limit": False,
+        "limit_reason": None,
+        "turn_count": 1,
+        "tool_call_count": 0,
+        "error": None,
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "finding": {
+            "conclusion": "Average sales is 150.25.",
+            "evidence": [],
+            "interpretation": "",
+            "limitations": [],
+            "unverified_numerical_claims": ["150.25"],
+        },
+    }
+    try:
+        (record_dir / "legacy-session.ndjson").write_text(
+            json.dumps(legacy_record) + "\n",
+            encoding="utf-8",
+        )
+        store = InvestigationRecord(record_dir)
+        loaded = store.load_session("legacy-session")
+        assert len(loaded) == 1
+        assert loaded[0]["conclusion"] == "Average sales is 150.25."
+        finding = Finding.model_validate({
+            "session_id": loaded[0]["session_id"],
+            "trigger": loaded[0]["trigger"],
+            "question": loaded[0]["question"],
+            **loaded[0]["finding"],
+        })
+        assert finding.numerical_claims == []
+        assert finding.unverified_numerical_claims == ["150.25"]
+    finally:
+        shutil.rmtree(record_dir)
 
 
 def test_investigation_record_persists_numerical_claims() -> None:
@@ -328,7 +431,7 @@ def test_rounding_counts_percentages_and_ratios_verification() -> None:
 
 
 def test_prose_decimal_precision_prevents_loose_rounding_match() -> None:
-    """In prose legacy matching, '12.30' implies 2 decimal places and must not match 12.34."""
+    """In prose cross-checking against a verified claim, '12.30' (2 dp) must not match 12.34."""
     state = InvestigationState(session_id="precision-session")
     state.add_tool_record(
         ToolCallRecord(
@@ -344,11 +447,21 @@ def test_prose_decimal_precision_prevents_loose_rounding_match() -> None:
         state=state,
         question="Mean of x?",
         trigger="conversational",
-        final_response_content="CONCLUSION: The mean is 12.30.",
+        final_response_content=json.dumps({
+            "conclusion": "The mean is 12.30.",
+            "numerical_claims": [
+                {
+                    "metric_name": "mean",
+                    "value": 12.34,
+                    "source_call_id": "call-prec",
+                    "result_path": "x.mean",
+                }
+            ],
+        }),
         model_id="test",
         provider="test",
         temperature=0.0,
     )
-    assert finding.numerical_claims == []
+    assert len(finding.numerical_claims) == 1
     assert finding.unverified_numerical_claims == ["12.30"]
 

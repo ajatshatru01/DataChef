@@ -270,6 +270,13 @@ class FindingDraft(BaseModel):
         default_factory=list,
         description="call_id values of the tool calls whose results were the decisive evidence.",
     )
+    numerical_claims: list[NumericalClaim] = Field(
+        default_factory=list,
+        description=(
+            "Structured numerical claims cited in conclusion/interpretation, each linked "
+            "to its exact source_call_id and result_path in that tool's result_data."
+        ),
+    )
 
     @field_validator("conclusion")
     @classmethod

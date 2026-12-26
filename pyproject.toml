@@ -27,7 +27,6 @@ dependencies = [
     # Data processing
     "polars>=0.20",
     "pyarrow>=14",
-    "duckdb>=0.10",
     # Statistics
     "numpy>=1.26",
     "scipy>=1.12",

@@ -83,6 +83,7 @@ MAX_RETRIES: int = _env_int("DATACHEF_MAX_RETRIES", 3)
 # ---------------------------------------------------------------------------
 
 CONTEXT_HISTORY_N: int = _env_int("DATACHEF_CONTEXT_HISTORY_N", 3)
+TOKENIZER_PATH: str = _env("DATACHEF_TOKENIZER_PATH", "")
 
 # ---------------------------------------------------------------------------
 # Storage paths

@@ -19,8 +19,8 @@ from datachef.agent.prompt_builder import PromptBuilder
 from datachef.analytics.profiler import DatasetProfiler
 from datachef.context.dataset_store import DatasetStore
 from datachef.context.models import InvestigationState
-from datachef.context.profile_cache import ProfileCache
 from datachef.persistence.investigation_record import InvestigationRecord
+from datachef.persistence.profile_cache import ProfileCache
 from datachef.providers.registry import get_provider
 from datachef.tools.registry import ToolRegistry
 

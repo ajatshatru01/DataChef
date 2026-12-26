@@ -35,6 +35,8 @@ from datachef.context.models import (
     InvestigationState,
     ToolCallRecord,
 )
+from datachef.context.sanitizer import sanitize_tool_result
+from datachef.context.token_budget import truncate_to_tokens
 from datachef.providers.base import (
     BaseProvider,
     CreditExhaustedError,
@@ -366,21 +368,22 @@ class InvestigationAgent:
                     on_step("validating", {"tool": tc.tool_name, "arguments": tc.arguments})
                 validation_error = validator.validate_and_format_error(tc.tool_name, tc.arguments)
                 if validation_error:
+                    safe_validation_error = sanitize_tool_result(validation_error, max_length=None)
                     record = ToolCallRecord(
                         call_id=tc.call_id,
                         turn_index=sub_state.turn_count,
                         tool_name=tc.tool_name,
                         arguments=tc.arguments,
-                        result_summary=validation_error,
+                        result_summary=safe_validation_error,
                         validation_passed=False,
                         execution_succeeded=False,
-                        error_message=validation_error,
+                        error_message=safe_validation_error,
                     )
                     sub_state.add_tool_record(record)
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc.call_id,
-                        "content": validation_error,
+                        "content": safe_validation_error,
                     })
                     continue
 
@@ -389,10 +392,15 @@ class InvestigationAgent:
                 result_dict, exec_ms = self._registry.dispatch(
                     tc.tool_name, tc.arguments, self._df
                 )
-                full_summary = _result_to_summary(result_dict, tc.tool_name)
-                max_chars = max(config.MAX_RESULT_TOKENS, 1) * 4
-                result_summary = _truncate(full_summary, max_chars)
-                result_truncated = len(full_summary) > max_chars
+                full_summary = sanitize_tool_result(
+                    _result_to_summary(result_dict, tc.tool_name),
+                    max_length=None,
+                )
+                result_summary, result_truncated = truncate_to_tokens(
+                    full_summary,
+                    max_tokens=max(config.MAX_RESULT_TOKENS, 1),
+                    suffix="\n... [result truncated to fit token budget]",
+                )
                 execution_succeeded = "error" not in result_dict
 
                 if on_step:
@@ -511,7 +519,7 @@ class InvestigationAgent:
             {"role": "system", "content": system_prompt}
         ]
         return self._run_loop(
-            question=candidate.description,
+            question=sanitize_tool_result(candidate.description, max_length=500),
             trigger="discovery",
             messages=messages,
             validator=validator,
@@ -528,6 +536,39 @@ class InvestigationAgent:
     ) -> str | None:
         """Attempt to build a chart for the tool result. Returns JSON or None."""
         try:
+            if tool_name == "get_column_stats":
+                columns = arguments.get("columns", [])
+                if isinstance(columns, str):
+                    columns = [columns]
+                numeric_col = next(
+                    (
+                        col
+                        for col in columns
+                        if col in self._df.columns and self._df[col].dtype.is_numeric()
+                    ),
+                    None,
+                )
+                if numeric_col is not None:
+                    return self._chart_builder.histogram(self._df, column=numeric_col)
+            if tool_name == "detect_outliers":
+                column = arguments.get("column")
+                if column and column in self._df.columns and self._df[column].dtype.is_numeric():
+                    return self._chart_builder.box_plot(self._df, value_col=column)
+            if tool_name == "get_top_correlations":
+                pairs = result.get("pairs") or []
+                if pairs:
+                    top_pair = pairs[0]
+                    col_a = top_pair.get("col_a")
+                    col_b = top_pair.get("col_b")
+                    if (
+                        col_a in self._df.columns
+                        and col_b in self._df.columns
+                        and self._df[col_a].dtype.is_numeric()
+                        and self._df[col_b].dtype.is_numeric()
+                    ):
+                        return self._chart_builder.scatter(
+                            self._df, x_col=col_a, y_col=col_b
+                        )
             if tool_name == "compare_groups" and "group_stats" in result:
                 return self._chart_builder.bar_group_means(
                     result["group_stats"],
@@ -568,12 +609,6 @@ def _result_to_summary(result: dict, tool_name: str) -> str:
         return json.dumps(result, indent=2, default=str)
     except Exception:
         return str(result)
-
-
-def _truncate(text: str, max_chars: int) -> str:
-    if len(text) <= max_chars:
-        return text
-    return text[:max_chars] + "\n... [result truncated to fit token budget]"
 
 
 def _forced_conclusion(state: InvestigationState, reason: str) -> str:

@@ -61,11 +61,13 @@ class TrendAnalyzer:
         if not np.isfinite(rho) or not np.isfinite(p_value):
             return {"error": "Trend is undefined because the finite values have no variation."}
 
-        # Rolling mean
-        rolling_means: list[float | None] = []
-        for i in range(len(values)):
-            start = max(0, i - window + 1)
-            rolling_means.append(round(float(np.mean(values[start : i + 1])), 4))
+        # Rolling mean via Polars (window >= 1, partial leading windows included)
+        rolling_means: list[float | None] = (
+            pl.Series("_values", values)
+            .rolling_mean(window_size=window, min_samples=1)
+            .round(4)
+            .to_list()
+        )
 
         # Period-over-period change (overall first vs last third)
         n = len(values)

@@ -278,7 +278,7 @@ The Analytical Execution Layer performs all dataset computations on the user's m
 
 | Module | Class | Responsibility |
 |---|---|---|
-| `profiler.py` | `DatasetProfiler` | Computes the initial `DatasetProfile` using Polars, DuckDB, and SciPy |
+| `profiler.py` | `DatasetProfiler` | Computes the initial `DatasetProfile` using Polars, NumPy, and SciPy |
 | `stat_engine.py` | `StatEngine` | Descriptive statistics, value counts, percentiles, grouped aggregations, cross-tabulations |
 | `group_comparator.py` | `GroupComparator` | Group means, medians, std devs, Cohen's d, optional Kruskal–Wallis test |
 | `anomaly_detector.py` | `AnomalyDetector` | IQR-fence and modified Z-score outlier detection |
@@ -614,7 +614,8 @@ datachef/
 │   │   ├── models.py              # DatasetProfile, InvestigationState, Finding
 │   │   ├── dataset_store.py       # DatasetStore (Polars DataFrame wrapper)
 │   │   ├── context_builder.py     # ContextBuilder
-│   │   └── profile_cache.py
+│   │   ├── sanitizer.py           # Prompt-injection sanitizer
+│   │   └── token_budget.py        # Offline tokenizers-backed budget helpers
 │   ├── agent/
 │   │   ├── investigation_agent.py # InvestigationAgent (main loop)
 │   │   ├── prompt_builder.py
@@ -674,7 +675,7 @@ datachef/
 |---|---|---|---|
 | Data loading | Polars | >= 0.20 | Primary DataFrame engine |
 | Data loading | PyArrow | >= 14 | Parquet backend for Polars |
-| Analytical SQL | DuckDB | >= 0.10 | In-process SQL for complex aggregations |
+| Analytical SQL (deferred) | DuckDB | Planned | Deferred until SQL-backed aggregation tools are added |
 | Statistics | NumPy | >= 1.26 | Numerical arrays |
 | Statistics | SciPy | >= 1.12 | Statistical tests, distributions |
 | Hosted AI client | huggingface-hub | >= 0.23 | Inference Providers chat completion and tools |
@@ -708,7 +709,7 @@ The modular design explicitly supports the following future extensions without r
 | Decision | Rationale | Trade-off |
 |---|---|---|
 | Polars over Pandas | Faster for large files; stricter typing; modern API | Smaller ecosystem; some contributors may be unfamiliar |
-| DuckDB for SQL aggregations | Expressive for grouped analytics; no server required | Additional dependency |
+| DuckDB for SQL aggregations (deferred) | Not yet imported; removed from core dependencies until SQL aggregation tools are added | Re-add as dependency or optional extra when SQL tools land |
 | Streamlit for initial UI | Low-friction for Python developers; built-in state management | Less flexible than a custom frontend |
 | Local and hosted providers | Users can choose privacy/local control or hosted scale | Local models require hardware; hosted inference may cost money |
 | Closed tool set over code execution | Predictable, auditable, safe | Less flexible than a REPL or code-gen approach |

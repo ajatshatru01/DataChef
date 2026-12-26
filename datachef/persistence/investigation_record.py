@@ -122,6 +122,7 @@ class InvestigationRecord:
             "interpretation": finding.interpretation,
             "limitations": finding.limitations,
             "unverified_numerical_claims": finding.unverified_numerical_claims,
+            "numerical_claims": [c.model_dump(mode="json") for c in finding.numerical_claims],
             "model_config": {
                 "model_id": finding.model_id,
                 "provider": finding.provider,
@@ -139,6 +140,7 @@ class InvestigationRecord:
                 "interpretation": finding.interpretation,
                 "limitations": finding.limitations,
                 "unverified_numerical_claims": finding.unverified_numerical_claims,
+                "numerical_claims": [c.model_dump(mode="json") for c in finding.numerical_claims],
             },
         }
 

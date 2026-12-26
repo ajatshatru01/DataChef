@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from datachef.context.models import (
@@ -21,9 +22,11 @@ from datachef.context.models import (
     ToolCallRecord,
 )
 
-# Relative and absolute tolerances when comparing claimed vs. computed numbers
+# Relative and absolute tolerances when comparing exact claimed vs. computed numbers
 _REL_TOL = 1e-4
 _ABS_TOL = 1e-6
+_PERCENT_UNITS = {"%", "pct", "percent", "percentage"}
+_RATIO_UNITS = {"ratio", "proportion", "fraction"}
 
 
 class FindingComposer:
@@ -308,7 +311,7 @@ def _verify_and_collect_claims(
     verified_claims: list[NumericalClaim] = []
     unverified: list[str] = []
     notes: list[str] = []
-    seen_claim_keys: set[tuple[str, str]] = set()
+    seen_claim_keys: set[tuple[str, str, float, str]] = set()
 
     if declared_claims:
         rejected_values: list[float] = []
@@ -321,7 +324,12 @@ def _verify_and_collect_claims(
                 if math.isfinite(claim.value):
                     rejected_values.append(claim.value)
                 continue
-            key = (claim.source_call_id, _normalize_path(claim.result_path))
+            key = (
+                claim.source_call_id,
+                _normalize_path(claim.result_path),
+                claim.value,
+                (claim.unit or "").strip().lower(),
+            )
             if key not in seen_claim_keys:
                 seen_claim_keys.add(key)
                 verified_claims.append(claim)
@@ -329,7 +337,8 @@ def _verify_and_collect_claims(
         # Ensure conclusion/interpretation don't sneak in undeclared numbers
         undeclared = _find_unmatched_tokens(
             prose_text,
-            [c.value for c in verified_claims] + rejected_values,
+            [(c.value, _resolve_is_int(record_by_id, c)) for c in verified_claims]
+            + [(bad_val, False) for bad_val in rejected_values],
         )
         for token in undeclared:
             if token not in unverified:
@@ -342,8 +351,8 @@ def _verify_and_collect_claims(
         return verified_claims, unverified, notes
 
     # Legacy / undeclared mode: match prose numbers against structured result_data leaves
-    leaves: list[tuple[str, str, str, float]] = []  # (call_id, path, metric_name, value)
-    summary_only_values: list[float] = []
+    leaves: list[tuple[str, str, str, int | float]] = []  # (call_id, path, metric_name, value)
+    summary_only_values: list[int | float] = []
     for record in successful_records:
         if record.result_data:
             leaves.extend(_extract_numeric_leaves(record.result_data, record.call_id))
@@ -357,26 +366,47 @@ def _verify_and_collect_claims(
         value = _number_value(token)
         if value is None:
             continue
+        unit = "%" if token.endswith("%") else None
+        raw_decimals = _token_decimal_places(token)
         matched_leaf = next(
-            (leaf for leaf in leaves if _values_close(value, leaf[3])),
+            (
+                leaf
+                for leaf in leaves
+                if _numeric_match(
+                    claimed=value,
+                    resolved=leaf[3],
+                    unit=unit,
+                    metric_key=leaf[2],
+                    claimed_decimals=raw_decimals,
+                )
+            ),
             None,
         )
         if matched_leaf is not None:
             call_id, path, metric_name, leaf_val = matched_leaf
-            key = (call_id, path)
+            key = (call_id, path, float(leaf_val), unit or "")
             if key not in seen_claim_keys:
                 seen_claim_keys.add(key)
                 verified_claims.append(
                     NumericalClaim(
                         metric_name=metric_name,
-                        value=leaf_val,
-                        unit="%" if token.endswith("%") else None,
+                        value=float(leaf_val),
+                        unit=unit,
                         source_call_id=call_id,
                         result_path=path,
                     )
                 )
             continue
-        if any(_values_close(value, sv) for sv in summary_only_values):
+        if any(
+            _numeric_match(
+                claimed=value,
+                resolved=sv,
+                unit=unit,
+                metric_key="",
+                claimed_decimals=raw_decimals,
+            )
+            for sv in summary_only_values
+        ):
             continue
         if token not in unverified:
             unverified.append(token)
@@ -387,6 +417,14 @@ def _verify_and_collect_claims(
             f"investigation's tool results: {', '.join(unverified)}."
         )
     return verified_claims, unverified, notes
+
+
+def _resolve_is_int(record_by_id: dict[str, ToolCallRecord], claim: NumericalClaim) -> bool:
+    record = record_by_id.get(claim.source_call_id)
+    if record is None:
+        return False
+    found, resolved = _resolve_result_path(record.result_data, claim.result_path)
+    return found and isinstance(resolved, int) and not isinstance(resolved, bool)
 
 
 def _validate_single_claim(
@@ -407,7 +445,13 @@ def _validate_single_claim(
     resolved_float = float(resolved)
     if not math.isfinite(resolved_float):
         return f"result_path '{claim.result_path}' is non-finite"
-    if not _values_close(claim.value, resolved_float):
+    metric_key = _normalize_path(claim.result_path).rsplit(".", 1)[-1]
+    if not _numeric_match(
+        claimed=claim.value,
+        resolved=resolved,
+        unit=claim.unit,
+        metric_key=metric_key,
+    ):
         return f"value mismatch at '{claim.result_path}': expected {resolved_float:g}"
     return None
 
@@ -469,12 +513,12 @@ def _extract_numeric_leaves(
     node: Any,
     call_id: str,
     path_parts: tuple[str, ...] = (),
-) -> list[tuple[str, str, str, float]]:
+) -> list[tuple[str, str, str, int | float]]:
     """
-    Walk *node* and yield ``(call_id, result_path, metric_name, float_value)``
-    for every finite non-boolean numeric leaf.
+    Walk *node* and yield ``(call_id, result_path, metric_name, numeric_value)``
+    for every finite non-boolean numeric leaf (preserving ``int`` vs ``float``).
     """
-    leaves: list[tuple[str, str, str, float]] = []
+    leaves: list[tuple[str, str, str, int | float]] = []
     if isinstance(node, dict):
         for key, value in node.items():
             leaves.extend(_extract_numeric_leaves(value, call_id, (*path_parts, str(key))))
@@ -487,25 +531,130 @@ def _extract_numeric_leaves(
                         segment = str(item[key])
                         break
             leaves.extend(_extract_numeric_leaves(item, call_id, (*path_parts, segment)))
-    elif not isinstance(node, bool) and isinstance(node, (int, float)):
-        val = float(node)
-        if math.isfinite(val) and path_parts:
-            path = ".".join(path_parts)
-            metric_name = path_parts[-1]
-            leaves.append((call_id, path, metric_name, val))
+    elif not isinstance(node, bool) and isinstance(node, (int, float)) and math.isfinite(float(node)) and path_parts:
+        path = ".".join(path_parts)
+        metric_name = path_parts[-1]
+        leaves.append((call_id, path, metric_name, node))
     return leaves
 
 
-def _find_unmatched_tokens(text: str, reference_values: list[float]) -> list[str]:
-    """Return number tokens from *text* not matching any value in *reference_values*."""
+def _find_unmatched_tokens(
+    text: str,
+    references: list[tuple[float, bool]],
+) -> list[str]:
+    """
+    Return number tokens from *text* not matching any already-scaled verified
+    reference ``(value, is_int)`` tuple. No percentage/ratio rescaling is
+    applied here because declared claim values are already in claim units.
+    """
     unmatched: list[str] = []
     for token in _NUMBER_RE.findall(text):
         value = _number_value(token)
         if value is None:
             continue
-        if not any(_values_close(value, ref) for ref in reference_values) and token not in unmatched:
+        raw_decimals = _token_decimal_places(token)
+        matched = any(
+            _candidate_matches(value, ref_val, is_int=ref_is_int, claimed_decimals=raw_decimals)
+            for ref_val, ref_is_int in references
+        )
+        if not matched and token not in unmatched:
             unmatched.append(token)
     return unmatched
+
+
+def _is_percent_key(key: str) -> bool:
+    lowered = key.lower()
+    return "pct" in lowered or "percent" in lowered
+
+
+def _numeric_match(
+    claimed: float,
+    resolved: int | float,
+    *,
+    unit: str | None = None,
+    metric_key: str = "",
+    claimed_decimals: int | None = None,
+) -> bool:
+    """
+    Compare *claimed* against *resolved* with source-aware support for:
+    - Exact counts/integers (no rounding relaxation when ``resolved`` is ``int``)
+    - Decimal-place-aware rounding for float metrics (never rounds ``0.x`` to ``0``)
+    - Unit-aware percentage ↔ ratio scaling (skipping double-scaling ``*_pct`` keys)
+    """
+    is_int = isinstance(resolved, int) and not isinstance(resolved, bool)
+    resolved_float = float(resolved)
+    if _candidate_matches(claimed, resolved_float, is_int=is_int, claimed_decimals=claimed_decimals):
+        return True
+
+    norm_unit = (unit or "").strip().lower()
+    key_is_pct = _is_percent_key(metric_key)
+    # Ratio (0..1 or growth factor) reported as percentage, unless key is already *_pct
+    if norm_unit in _PERCENT_UNITS and not key_is_pct and not is_int and _candidate_matches(
+        claimed,
+        resolved_float * 100.0,
+        is_int=False,
+        claimed_decimals=claimed_decimals,
+    ):
+        return True
+    # Already-scaled percentage (*_pct) reported as ratio/proportion
+    return (
+        norm_unit in _RATIO_UNITS
+        and key_is_pct
+        and _candidate_matches(
+            claimed,
+            resolved_float / 100.0,
+            is_int=False,
+            claimed_decimals=claimed_decimals,
+        )
+    )
+
+
+def _candidate_matches(
+    claimed: float,
+    target: float,
+    *,
+    is_int: bool,
+    claimed_decimals: int | None = None,
+) -> bool:
+    if _values_close(claimed, target):
+        return True
+    if is_int:
+        return False
+    decimals = claimed_decimals if claimed_decimals is not None else _float_decimal_places(claimed)
+    if decimals is None:
+        return False
+    if decimals == 0:
+        # Avoid misleading rounding like 0.4 -> 0 or p=0.04 -> 0
+        if abs(target) < 1.0:
+            return False
+        return abs(target - claimed) <= 0.5 + 1e-9
+    return abs(target - claimed) <= 0.5 * (10.0 ** (-decimals)) + 1e-9
+
+
+def _float_decimal_places(value: float) -> int | None:
+    if not math.isfinite(value):
+        return None
+    # JSON integers become Python floats (e.g. 12 -> 12.0), so treat whole floats as 0 dp.
+    if value.is_integer():
+        return 0
+    try:
+        dec = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    exp = dec.as_tuple().exponent
+    if not isinstance(exp, int):
+        return None
+    return max(-exp, 0)
+
+
+def _token_decimal_places(token: str) -> int | None:
+    cleaned = token.rstrip("%").replace(",", "")
+    if "e" in cleaned.lower():
+        val = _number_value(token)
+        return _float_decimal_places(val) if val is not None else None
+    if "." in cleaned:
+        return len(cleaned.split(".", 1)[1])
+    return 0
 
 
 def _values_close(a: float, b: float) -> bool:

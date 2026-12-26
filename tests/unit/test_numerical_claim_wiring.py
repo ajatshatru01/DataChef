@@ -201,3 +201,154 @@ def test_investigation_record_persists_numerical_claims() -> None:
         assert len(saved["finding"]["numerical_claims"]) == 1
     finally:
         shutil.rmtree(record_dir)
+
+
+def test_coincidental_match_across_unrelated_tool_results_is_rejected() -> None:
+    """A matching number in call A must NOT verify a claim referencing call B or a wrong path."""
+    state = InvestigationState(session_id="coincidental-session")
+    call_a = ToolCallRecord(
+        call_id="call-a",
+        turn_index=1,
+        tool_name="get_column_stats",
+        arguments={"columns": ["sales"]},
+        result_data={"sales": {"mean": 150.25, "median": 80.0, "n_valid": 100}},
+        result_summary="sales mean=150.25 median=80.0 n_valid=100",
+    )
+    call_b = ToolCallRecord(
+        call_id="call-b",
+        turn_index=2,
+        tool_name="get_column_stats",
+        arguments={"columns": ["profit"]},
+        result_data={"profit": {"mean": 42.0, "n_valid": 50}},
+        result_summary="profit mean=42.0 n_valid=50",
+    )
+    state.add_tool_record(call_a)
+    state.add_tool_record(call_b)
+
+    payload = json.dumps({
+        "conclusion": "Profit mean is 150.25 and sales median is 150.25.",
+        "numerical_claims": [
+            {
+                "metric_name": "profit_mean",
+                "value": 150.25,
+                "source_call_id": "call-b",
+                "result_path": "profit.mean",
+            },
+            {
+                "metric_name": "sales_median",
+                "value": 150.25,
+                "source_call_id": "call-a",
+                "result_path": "sales.median",
+            },
+        ],
+    })
+    finding = FindingComposer().compose(
+        state=state,
+        question="Compare profit mean and sales median",
+        trigger="conversational",
+        final_response_content=payload,
+        model_id="test",
+        provider="test",
+        temperature=0.0,
+    )
+
+    assert finding.numerical_claims == []
+    assert len(finding.unverified_numerical_claims) == 2
+    assert all("value mismatch" in msg for msg in finding.unverified_numerical_claims)
+
+
+def test_rounding_counts_percentages_and_ratios_verification() -> None:
+    """Verify exact counts, rounded floats, percentage/ratio scaling, and no double-scaling."""
+    state = InvestigationState(session_id="units-session")
+    rec = ToolCallRecord(
+        call_id="call-units",
+        turn_index=1,
+        tool_name="custom_stats",
+        arguments={},
+        result_data={
+            "mean_val": 12.3456,
+            "small_val": 0.0123,
+            "sub_one": 0.4,
+            "n_rows": 100,
+            "conversion_rate": 0.125,
+            "null_pct": 0.5,
+            "missing_pct": 25.0,
+            "win_ratio": 0.75,
+        },
+        result_summary="metrics computed",
+    )
+    state.add_tool_record(rec)
+
+    payload = json.dumps({
+        "conclusion": (
+            "Mean is 12.3 (or 12), small metric is 0.01, rows=100, "
+            "conversion rate is 12.5%, null rate is 0.5%, missing ratio is 0.25, "
+            "win ratio is 0.75, and bogus spike is 1250%."
+        ),
+        "numerical_claims": [
+            {"metric_name": "mean_1dp", "value": 12.3, "source_call_id": "call-units", "result_path": "mean_val"},
+            {"metric_name": "mean_int", "value": 12, "source_call_id": "call-units", "result_path": "mean_val"},
+            {"metric_name": "small_2dp", "value": 0.01, "source_call_id": "call-units", "result_path": "small_val"},
+            {"metric_name": "count_exact", "value": 100, "unit": "count", "source_call_id": "call-units", "result_path": "n_rows"},
+            {"metric_name": "conv_pct", "value": 12.5, "unit": "%", "source_call_id": "call-units", "result_path": "conversion_rate"},
+            {"metric_name": "null_pct_ok", "value": 0.5, "unit": "%", "source_call_id": "call-units", "result_path": "null_pct"},
+            {"metric_name": "missing_ratio", "value": 0.25, "unit": "ratio", "source_call_id": "call-units", "result_path": "missing_pct"},
+            {"metric_name": "win_ratio", "value": 0.75, "unit": "ratio", "source_call_id": "call-units", "result_path": "win_ratio"},
+            # Must be rejected:
+            {"metric_name": "bad_round", "value": 12.4, "source_call_id": "call-units", "result_path": "mean_val"},
+            {"metric_name": "bad_zero_round", "value": 0, "source_call_id": "call-units", "result_path": "sub_one"},
+            {"metric_name": "bad_count_round", "value": 100.4, "unit": "count", "source_call_id": "call-units", "result_path": "n_rows"},
+            {"metric_name": "double_scaled_pct", "value": 50.0, "unit": "%", "source_call_id": "call-units", "result_path": "null_pct"},
+        ],
+    })
+    finding = FindingComposer().compose(
+        state=state,
+        question="Summarize metrics",
+        trigger="conversational",
+        final_response_content=payload,
+        model_id="test",
+        provider="test",
+        temperature=0.0,
+    )
+
+    verified_names = {c.metric_name for c in finding.numerical_claims}
+    assert verified_names == {
+        "mean_1dp",
+        "mean_int",
+        "small_2dp",
+        "count_exact",
+        "conv_pct",
+        "null_pct_ok",
+        "missing_ratio",
+        "win_ratio",
+    }
+    unverified_joined = " | ".join(finding.unverified_numerical_claims)
+    for bad in ("bad_round", "bad_zero_round", "bad_count_round", "double_scaled_pct", "1250%"):
+        assert bad in unverified_joined
+
+
+def test_prose_decimal_precision_prevents_loose_rounding_match() -> None:
+    """In prose legacy matching, '12.30' implies 2 decimal places and must not match 12.34."""
+    state = InvestigationState(session_id="precision-session")
+    state.add_tool_record(
+        ToolCallRecord(
+            call_id="call-prec",
+            turn_index=1,
+            tool_name="get_column_stats",
+            arguments={},
+            result_data={"x": {"mean": 12.34}},
+            result_summary="mean 12.34",
+        )
+    )
+    finding = FindingComposer().compose(
+        state=state,
+        question="Mean of x?",
+        trigger="conversational",
+        final_response_content="CONCLUSION: The mean is 12.30.",
+        model_id="test",
+        provider="test",
+        temperature=0.0,
+    )
+    assert finding.numerical_claims == []
+    assert finding.unverified_numerical_claims == ["12.30"]
+

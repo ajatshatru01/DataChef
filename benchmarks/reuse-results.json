@@ -1,0 +1,20 @@
+{
+  "revision": "36a4a6b0cf4ea809661f77c23ff62ba36dc5c28e",
+  "shared_ids": 73,
+  "shared_ids_equal_question": 16,
+  "shared_tables": 76,
+  "unique_pairs": 16,
+  "paired_tables": 14,
+  "type1_correct": {
+    "records": 200,
+    "excluded_from_pairing": 184,
+    "exact_answer": 200,
+    "paired_exact_answer": 16
+  },
+  "type2_grounding_error": {
+    "records": 188,
+    "excluded_from_pairing": 172,
+    "exact_answer": 188,
+    "paired_exact_answer": 16
+  }
+}

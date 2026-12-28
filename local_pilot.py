@@ -14,6 +14,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", help="Exact local tag shown by ollama list")
     parser.add_argument("--families", type=int, choices=range(1, 5), default=1)
+    parser.add_argument(
+        "--fail-fast", action="store_true", help="Stop after the first investigation error"
+    )
     args = parser.parse_args()
     host = "http://127.0.0.1:11434"
     os.environ.update(DATACHEF_PROVIDER="ollama", OLLAMA_MODEL=args.model, OLLAMA_HOST=host)
@@ -55,6 +58,7 @@ def main():
     original = OllamaProvider.chat_completion
 
     def record(self, *a, **kw):
+        row["provider_calls"] += 1
         result = original(self, *a, **kw)
         replies.append(result.model_dump(mode="json", exclude={"raw_response"}))
         return result
@@ -81,6 +85,7 @@ def main():
                     family=case.family_id,
                     variant=case.variant,
                     responses=replies,
+                    provider_calls=0,
                     task=case.task.digest(),
                     expected=case.expected,
                     revision=revision,
@@ -103,11 +108,15 @@ def main():
                 print(json.dumps(row, allow_nan=False), file=out, flush=True)
                 print(
                     case.variant,
+                    row["provider_calls"],
+                    "provider calls",
                     len(replies),
                     "responses",
                     row.get("error") or row.get("failure") or "grounded",
                     flush=True,
                 )
+                if args.fail_fast and "error" in row:
+                    raise SystemExit("Pilot stopped on error. No aggregate scores produced.")
     if len(scores) != 3 * args.families:
         raise SystemExit("Incomplete pilot. Inspect error records before interpreting scores.")
     print(json.dumps(summary(scores), indent=2))

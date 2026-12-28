@@ -59,12 +59,15 @@ def investigate_api(task: Task, client: httpx.Client, final_response: Callable[[
     for block in response.text.replace("\r\n", "\n").strip().split("\n\n"):
         name, payload = block.split("\ndata: ", 1)
         events.append((name.removeprefix("event: "), json.loads(payload)))
+    for event, data in events:
+        if event == "error":
+            message = str(data.get("message") or "No error detail")
+            # Cloud authentication failures may include a private sign-in URL.
+            message = re.sub(r"https?://[^\s\"']+", "[URL removed]", message)
+            message = re.sub(r"(?i)bearer\s+\S+", "Bearer [removed]", message)
+            raise ValueError(f"Investigation failed: {' '.join(message.split())[:300]}")
     findings = [data for event, data in events if event == "finding"]
-    if (
-        len(findings) != 1
-        or events[-1] != ("done", {"ok": True})
-        or any(name == "error" for name, _ in events)
-    ):
+    if len(findings) != 1 or events[-1] != ("done", {"ok": True}):
         raise ValueError("Incomplete investigation stream")
     finding = findings[0]
     if finding["session_id"] != uploaded["session_id"] or finding["question"] != question:

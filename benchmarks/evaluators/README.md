@@ -52,3 +52,31 @@ claims, so the displayed finding alone cannot recover rejected citations.
 Score the returned trace with `DataChefAdapter` and the matching case.
 See `benchmarks/test_scoring.py` for a scripted integration test. The React UI
 and live model providers are outside these controls.
+
+## Development sensitivity analysis, scalar+sentence-v1
+
+The initial Qwen development pilot motivated this retrospective check. The
+original strict score remains primary. The top-level pilot fields retain their
+strict meaning. Each row also includes scores.strict and scores.tolerant.
+
+Only submissions recorded as answered and rejected by the strict scalar parser
+are eligible. A full sentence must assert a single decimal number using
+“The answer is …” or “The result is …”. For ungrouped means and counts the
+parser also recognizes the requested metric and column, optional quotes,
+and “ignoring missing values”. An optional unit and final period are allowed.
+For example, “The arithmetic mean of received, ignoring missing values, is
+72.25 units.” yields “72.25 units”. Unsupported prose, alternatives, negation
+and extra numbers remain malformed. The parser reads the displayed conclusion
+independently of the declared number and expected value. The evaluator changes
+only the displayed field on a copy. All original claim, unit, citation, semantic
+and replay checks still apply. It does not audit the interpretation or limitations.
+
+Report strict completion as the fraction producing parseable answers, alongside
+both unconditional accuracies, grounded success and the diagnostic accuracy
+conditional on a parsed answer. Outcomes separate format, execution, abstention,
+incorrect answers, unsupported correct answers and grounded answers. Inspect
+failure for specific causes. A timeout is retained as zero. A harness error
+suppresses aggregate scores. Do not select the better score per task.
+These development examples cannot independently validate the revised policy.
+Freeze the grammar and validate on separate, manually annotated examples before
+confirmatory evaluation.

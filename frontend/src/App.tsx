@@ -9,7 +9,7 @@ import { IngestionPage } from "./pages/IngestionPage";
 import { InvestigatePage } from "./pages/InvestigatePage";
 import { DiscoveryPage } from "./pages/DiscoveryPage";
 import { AuditPage } from "./pages/AuditPage";
-import { fetchProfile, fetchProviderStatus, resetServerSession } from "./lib/api";
+import { fetchSessionFindings, fetchProfile, fetchProviderStatus, resetServerSession } from "./lib/api";
 import { useAppStore } from "./store/useAppStore";
 
 export default function App() {
@@ -27,16 +27,22 @@ export default function App() {
 
   // Hydrate provider status + existing server dataset on mount
   useEffect(() => {
+    let cancelled = false;
     fetchProviderStatus()
-      .then(setProviderStatus)
+      .then((status) => { if (!cancelled) setProviderStatus(status); })
       .catch(() => {});
 
     fetchProfile()
-      .then((res) => {
-        if (res) setDataset(res.profile, res.session_id);
+      .then(async (res) => {
+        if (!res || cancelled) return;
+        const { findings } = await fetchSessionFindings(res.session_id);
+        if (!cancelled && !useAppStore.getState().sessionId) {
+          setDataset(res.profile, res.session_id, findings);
+        }
       })
-      .catch(() => {});
-  }, [setProviderStatus, setDataset]);
+      .catch((err) => { if (!cancelled) pushToast(err.message, "error"); });
+    return () => { cancelled = true; };
+  }, [setProviderStatus, setDataset, pushToast]);
 
   // Hard gate: redirect investigate/discovery back to ingestion if no dataset loaded
   useEffect(() => {

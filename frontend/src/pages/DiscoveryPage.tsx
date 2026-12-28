@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ChartBar,
   ChartScatter,
@@ -46,7 +46,9 @@ export function DiscoveryPage() {
     sessionId,
     candidates,
     setCandidates,
-    findings,
+    findings: liveFindings,
+    previewFindings,
+    runController,
     addFinding,
     providerStatus,
     mockMode,
@@ -61,17 +63,20 @@ export function DiscoveryPage() {
   } = useAppStore();
 
   const [checkFilter, setCheckFilter] = useState("all");
+  const [limit, setLimit] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [loadingCandidates, setLoadingCandidates] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const findings = mockMode ? previewFindings : liveFindings;
 
   useEffect(() => {
     if (!profile) return;
     setLoadingCandidates(true);
     fetchDiscoveryCandidates()
-      .then((list) => {
+      .then(({ candidates: list, max_candidates }) => {
+        if (useAppStore.getState().profile !== profile) return;
+        setLimit(max_candidates);
         setCandidates(list);
-        setSelected(new Set(list.slice(0, 6).map((c) => c.index)));
+        setSelected(new Set());
       })
       .catch((err) => pushToast(err.message, "error"))
       .finally(() => setLoadingCandidates(false));
@@ -101,51 +106,47 @@ export function DiscoveryPage() {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(idx)) next.delete(idx);
-      else next.add(idx);
+      else if (next.size < limit) next.add(idx);
       return next;
     });
   };
 
   const providerDisconnected = Boolean(!mockMode && providerStatus && !providerStatus.connected);
 
-  const runSelected = async (indices: number[]) => {
-    if (!indices.length || activeRun.running || providerDisconnected) return;
-    const controller = new AbortController();
-    abortRef.current = controller;
-    startRun(`Discovery (${indices.length} candidate${indices.length === 1 ? "" : "s"})`);
+  const runDiscovery = async (indices: number[] | null) => {
+    if (activeRun.running || providerDisconnected || !limit) return;
+    const controller = startRun(indices ? `Discovery (${indices.length} selected)` : "Autonomous discovery");
 
     try {
       if (mockMode) {
-        const chosen = candidates.filter((c) => indices.includes(c.index));
+        const chosen = indices ? candidates.filter((c) => indices.includes(c.index)) : candidates.slice(0, limit);
         for (const cand of chosen) {
           if (controller.signal.aborted) break;
           await replayMockInvestigation((step, payload) => pushRunStep(step, payload), controller.signal);
           if (controller.signal.aborted) break;
           addFinding(createMockDiscoveryFinding(cand, sessionId || "preview"));
         }
+        if (useAppStore.getState().runController !== controller) return;
         if (controller.signal.aborted) failRun("Stopped by user.");
         else finishRun(`Discovered ${chosen.length} monograph findings`);
       } else {
         let count = 0;
         await streamDiscovery(
           indices,
-          indices.length,
+          limit,
           {
             onStep: (step, payload) => pushRunStep(step as AgentStepName, payload),
             onFinding: (finding) => {
               count += 1;
               addFinding(finding);
             },
-            onError: (msg) => {
-              failRun(msg);
-              pushToast(msg, "error");
-            },
           },
           controller.signal
         );
-        if (count > 0) finishRun(`Discovered ${count} insight${count === 1 ? "" : "s"}`);
+        finishRun(`Discovered ${count} insight${count === 1 ? "" : "s"}`);
       }
     } catch (err) {
+      if (useAppStore.getState().runController !== controller) return;
       if ((err as Error).name === "AbortError") {
         failRun("Discovery stopped.");
       } else {
@@ -153,8 +154,6 @@ export function DiscoveryPage() {
         failRun(msg);
         pushToast(msg, "error");
       }
-    } finally {
-      abortRef.current = null;
     }
   };
 
@@ -167,13 +166,13 @@ export function DiscoveryPage() {
             Autonomous Discovery
           </h1>
           <p className="text-[14px] text-[var(--ink-secondary)] mt-1">
-            7 local statistical checks identify ranked candidate patterns with zero LLM calls. Select leads to deep-dive.
+            Seven local checks identify patterns. Let the model rank them or select up to {limit} yourself.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           {activeRun.running ? (
-            <Button variant="danger" size="sm" onClick={() => abortRef.current?.abort()}>
+            <Button variant="danger" size="sm" onClick={() => runController?.abort()}>
               <Stop className="w-3.5 h-3.5" weight="fill" />
               Stop Run
             </Button>
@@ -182,18 +181,18 @@ export function DiscoveryPage() {
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={!candidates.length || providerDisconnected}
+                disabled={!limit || !candidates.length || providerDisconnected}
                 title={providerDisconnected ? "Model unreachable — enable Preview Mode or configure a provider to run deep-dives" : undefined}
-                onClick={() => runSelected(candidates.slice(0, 6).map((c) => c.index))}
+                onClick={() => runDiscovery(null)}
               >
-                Run Top {Math.min(6, candidates.length)}
+                Run Autonomous Discovery
               </Button>
               <Button
                 variant="ochre"
                 size="sm"
-                disabled={selected.size === 0 || providerDisconnected}
+                disabled={selected.size === 0 || selected.size > limit || providerDisconnected}
                 title={providerDisconnected ? "Model unreachable — enable Preview Mode or configure a provider to run deep-dives" : undefined}
-                onClick={() => runSelected(Array.from(selected))}
+                onClick={() => runDiscovery(Array.from(selected))}
               >
                 <Play className="w-3.5 h-3.5" weight="fill" />
                 Run Selected ({selected.size})
@@ -263,17 +262,17 @@ export function DiscoveryPage() {
           <div className="flex items-center gap-3 text-[12px] font-medium">
             <button
               type="button"
-              onClick={() => setSelected(new Set(visibleCandidates.map((c) => c.index)))}
+              onClick={() => setSelected(new Set(visibleCandidates.slice(0, limit).map((c) => c.index)))}
               className="text-[var(--ink-secondary)] hover:text-[var(--sec-discovery)] cursor-pointer"
             >
-              Select All
+              Select {Math.min(visibleCandidates.length, limit)} visible
             </button>
             <button
               type="button"
-              onClick={() => setSelected(new Set(candidates.slice(0, 6).map((c) => c.index)))}
+              onClick={() => setSelected(new Set(candidates.slice(0, limit).map((c) => c.index)))}
               className="text-[var(--ink-secondary)] hover:text-[var(--sec-discovery)] cursor-pointer"
             >
-              Top 6
+              Top {Math.min(limit, candidates.length)}
             </button>
             <button
               type="button"

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   ChartBar,
   ChartScatter,
@@ -30,7 +30,9 @@ export function InvestigatePage() {
   const {
     profile,
     sessionId,
-    findings,
+    findings: liveFindings,
+    previewFindings,
+    runController,
     addFinding,
     providerStatus,
     mockMode,
@@ -45,7 +47,7 @@ export function InvestigatePage() {
   } = useAppStore();
 
   const [input, setInput] = useState("");
-  const abortRef = useRef<AbortController | null>(null);
+  const findings = mockMode ? previewFindings : liveFindings;
 
   const conversationalFindings = useMemo(
     () => findings.filter((f) => f.trigger === "conversational"),
@@ -96,13 +98,12 @@ export function InvestigatePage() {
     if (!question || activeRun.running || providerDisconnected) return;
     setInput("");
 
-    const controller = new AbortController();
-    abortRef.current = controller;
-    startRun(question);
+    const controller = startRun(question);
 
     try {
       if (mockMode) {
         await replayMockInvestigation((step, payload) => pushRunStep(step, payload), controller.signal);
+        if (useAppStore.getState().runController !== controller) return;
         if (controller.signal.aborted) {
           failRun("Stopped by user.");
           return;
@@ -120,16 +121,14 @@ export function InvestigatePage() {
               received = true;
               addFinding(finding);
             },
-            onError: (msg) => {
-              failRun(msg);
-              pushToast(msg, "error");
-            },
           },
           controller.signal
         );
-        if (received) finishRun("Investigation complete");
+        if (!received) throw new Error("The agent returned no finding.");
+        finishRun("Investigation complete");
       }
     } catch (err) {
+      if (useAppStore.getState().runController !== controller) return;
       if ((err as Error).name === "AbortError") {
         failRun("Investigation stopped.");
       } else {
@@ -137,13 +136,11 @@ export function InvestigatePage() {
         failRun(msg);
         pushToast(msg, "error");
       }
-    } finally {
-      abortRef.current = null;
     }
   };
 
   const handleStop = () => {
-    abortRef.current?.abort();
+    runController?.abort();
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

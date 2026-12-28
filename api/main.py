@@ -12,19 +12,23 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import numpy as np
 import polars as pl
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.samples import build_ecommerce_sample, build_titanic_sample
-from api.session import session
+from api.session import AppSession, RunCancelled, get_session
+from datachef import config
 from datachef.analytics.discovery_engine import DiscoveryEngine
+from datachef.context.models import CandidateFinding, Finding
+from datachef.persistence.investigation_record import InvestigationRecord
 
+Session = Annotated[AppSession, Depends(get_session)]
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024  # 200 MB
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -40,7 +44,7 @@ app.add_middleware(
     ],
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "X-DataChef-Browser", "X-DataChef-Tab"],
 )
 
 
@@ -77,7 +81,11 @@ def _normalize_disk_record(rec: dict[str, Any], index: int) -> dict[str, Any]:
     model_cfg = rec.get("model_config") or {}
     tool_calls = rec.get("tool_calls") or []
     evidence = nested.get("evidence") or []
-    if not evidence and tool_calls:
+    # An explicitly empty evidence list means the composer rejected all calls.
+    if "evidence" not in nested and tool_calls:
+        successful = [
+            tc for tc in tool_calls if tc.get("validation_passed") and tc.get("execution_succeeded")
+        ]
         evidence = [
             {
                 "call_id": tc.get("call_id", ""),
@@ -91,9 +99,9 @@ def _normalize_disk_record(rec: dict[str, Any], index: int) -> dict[str, Any]:
                 "execution_succeeded": tc.get("execution_succeeded", True),
                 "result_truncated": tc.get("result_truncated", False),
                 "timestamp": tc.get("timestamp"),
-                "is_primary": i == 0,
+                "is_primary": i == len(successful) - 1,
             }
-            for i, tc in enumerate(tool_calls)
+            for i, tc in enumerate(successful)
         ]
 
     return {
@@ -108,8 +116,7 @@ def _normalize_disk_record(rec: dict[str, Any], index: int) -> dict[str, Any]:
         "interpretation": nested.get("interpretation") or rec.get("interpretation", ""),
         "limitations": nested.get("limitations") or rec.get("limitations", []),
         "unverified_numerical_claims": (
-            nested.get("unverified_numerical_claims")
-            or rec.get("unverified_numerical_claims", [])
+            nested.get("unverified_numerical_claims") or rec.get("unverified_numerical_claims", [])
         ),
         "numerical_claims": nested.get("numerical_claims") or rec.get("numerical_claims", []),
         "tool_call_count": rec.get("tool_call_count", len(tool_calls)),
@@ -157,7 +164,9 @@ def _generate_markdown_report(findings: list[dict[str, Any]], dataset_name: str)
             lines.append("")
         unverified = f.get("unverified_numerical_claims") or []
         if unverified:
-            lines.append(f"> **Warning — Unverified Claims:** {', '.join(str(x) for x in unverified)}")
+            lines.append(
+                f"> **Warning — Unverified Claims:** {', '.join(str(x) for x in unverified)}"
+            )
             lines.append("")
         if f.get("interpretation"):
             lines.append("### Interpretation")
@@ -187,13 +196,17 @@ class ProviderUpdateRequest(BaseModel):
     hf_model_id: str | None = None
 
 
-class InvestigateRequest(BaseModel):
+class RunRequest(BaseModel):
+    run_id: uuid.UUID = Field(default_factory=uuid.uuid4)
+
+
+class InvestigateRequest(RunRequest):
     question: str
 
 
-class DiscoveryRunRequest(BaseModel):
+class DiscoveryRunRequest(RunRequest):
     indices: list[int] | None = None
-    max_candidates: int = 6
+    max_candidates: int | None = Field(default=None, ge=1)
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +215,7 @@ class DiscoveryRunRequest(BaseModel):
 
 
 @app.get("/api/health")
-def health() -> dict[str, Any]:
+def health(session: Session) -> dict[str, Any]:
     return {
         "status": "ok",
         "version": "0.1.0",
@@ -212,12 +225,12 @@ def health() -> dict[str, Any]:
 
 
 @app.get("/api/provider/status")
-def get_provider_status() -> dict[str, Any]:
+def get_provider_status(session: Session) -> dict[str, Any]:
     return session.provider_status()
 
 
 @app.put("/api/provider/settings")
-def update_provider_settings(payload: ProviderUpdateRequest) -> dict[str, Any]:
+def update_provider_settings(session: Session, payload: ProviderUpdateRequest) -> dict[str, Any]:
     try:
         return session.update_provider(
             provider=payload.provider,
@@ -231,7 +244,7 @@ def update_provider_settings(payload: ProviderUpdateRequest) -> dict[str, Any]:
 
 
 @app.post("/api/provider/test")
-def test_provider(payload: ProviderUpdateRequest | None = None) -> dict[str, Any]:
+def test_provider(session: Session, payload: ProviderUpdateRequest | None = None) -> dict[str, Any]:
     return session.test_provider(payload.model_dump() if payload else None)
 
 
@@ -241,13 +254,13 @@ def test_provider(payload: ProviderUpdateRequest | None = None) -> dict[str, Any
 
 
 @app.post("/api/dataset/upload")
-async def upload_dataset(file: UploadFile = File(...)) -> dict[str, Any]:
+async def upload_dataset(session: Session, file: UploadFile) -> dict[str, Any]:
     filename = Path(file.filename or "dataset.csv").name
     ext = Path(filename).suffix.lower()
     if ext not in {".csv", ".parquet"}:
         raise HTTPException(status_code=400, detail="Only .csv and .parquet files are supported.")
 
-    data = await file.read()
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File exceeds 200 MB limit.")
     if not data:
@@ -255,19 +268,23 @@ async def upload_dataset(file: UploadFile = File(...)) -> dict[str, Any]:
 
     try:
         buffer = io.BytesIO(data)
-        df = pl.read_csv(buffer, infer_schema_length=10000) if ext == ".csv" else pl.read_parquet(buffer)
+        df = (
+            pl.read_csv(buffer, infer_schema_length=10_000, try_parse_dates=True)
+            if ext == ".csv"
+            else pl.read_parquet(buffer)
+        )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to parse {filename}: {exc}") from exc
 
     if df.height == 0:
         raise HTTPException(status_code=400, detail="Dataset contains zero rows.")
 
-    profile = session.set_dataframe(df, source_path=filename)
-    return _json_safe({"profile": profile.model_dump(mode="json"), "session_id": session.state.session_id})
+    profile, session_id = session.set_dataframe(df, source_path=filename)
+    return _json_safe({"profile": profile.model_dump(mode="json"), "session_id": session_id})
 
 
 @app.post("/api/dataset/sample/{name}")
-def load_sample_dataset(name: str) -> dict[str, Any]:
+def load_sample_dataset(session: Session, name: str) -> dict[str, Any]:
     key = name.strip().lower()
     if key == "ecommerce":
         df, source_path = build_ecommerce_sample()
@@ -276,34 +293,37 @@ def load_sample_dataset(name: str) -> dict[str, Any]:
     else:
         raise HTTPException(status_code=404, detail=f"Unknown sample dataset '{name}'.")
 
-    profile = session.set_dataframe(df, source_path=source_path)
-    return _json_safe({"profile": profile.model_dump(mode="json"), "session_id": session.state.session_id})
+    profile, session_id = session.set_dataframe(df, source_path=source_path)
+    return _json_safe({"profile": profile.model_dump(mode="json"), "session_id": session_id})
 
 
 @app.get("/api/dataset/profile")
-def get_dataset_profile() -> dict[str, Any]:
-    if not session.dataset_store.is_loaded() or session.state.dataset_profile is None:
+def get_dataset_profile(session: Session) -> dict[str, Any]:
+    state = session.state
+    if state.dataset_profile is None:
         raise HTTPException(status_code=404, detail="No dataset loaded.")
     return _json_safe(
         {
-            "profile": session.state.dataset_profile.model_dump(mode="json"),
-            "session_id": session.state.session_id,
+            "profile": state.dataset_profile.model_dump(mode="json"),
+            "session_id": state.session_id,
         }
     )
 
 
 @app.get("/api/dataset/preview")
 def get_dataset_preview(
+    session: Session,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=25, ge=1, le=100),
 ) -> dict[str, Any]:
-    if not session.dataset_store.is_loaded():
-        raise HTTPException(status_code=404, detail="No dataset loaded.")
-    df = session.dataset_store.get_frame()
+    df, _ = session.dataset()
     sliced = df.slice(offset, limit)
     rows = [_json_safe(row) for row in sliced.to_dicts()]
     return {
-        "columns": [{"name": name, "dtype": str(dtype)} for name, dtype in zip(df.columns, df.dtypes, strict=True)],
+        "columns": [
+            {"name": name, "dtype": str(dtype)}
+            for name, dtype in zip(df.columns, df.dtypes, strict=True)
+        ],
         "rows": rows,
         "total_rows": df.height,
         "offset": offset,
@@ -312,11 +332,8 @@ def get_dataset_preview(
 
 
 @app.get("/api/dataset/sparklines")
-def get_dataset_sparklines() -> dict[str, Any]:
-    if not session.dataset_store.is_loaded() or session.state.dataset_profile is None:
-        raise HTTPException(status_code=404, detail="No dataset loaded.")
-    df = session.dataset_store.get_frame()
-    profile = session.state.dataset_profile
+def get_dataset_sparklines(session: Session) -> dict[str, Any]:
+    df, profile = session.dataset()
     result: dict[str, Any] = {}
 
     for col in profile.columns:
@@ -334,7 +351,7 @@ def get_dataset_sparklines() -> dict[str, Any]:
             result[col.name] = {
                 "kind": "histogram",
                 "values": [int(c) for c in counts],
-                "labels": [f"{edges[i]:.1f}–{edges[i+1]:.1f}" for i in range(len(counts))],
+                "labels": [f"{edges[i]:.1f}–{edges[i + 1]:.1f}" for i in range(len(counts))],
             }
         elif col.inferred_role == "categorical":
             vc = (
@@ -361,44 +378,80 @@ def get_dataset_sparklines() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@app.post("/api/investigate")
-async def investigate(payload: InvestigateRequest) -> StreamingResponse:
-    if not session.dataset_store.is_loaded() or session.state.dataset_profile is None:
-        raise HTTPException(status_code=400, detail="Load a dataset before investigating.")
-    question = payload.question.strip()
-    if not question:
-        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+def _stream_run(
+    session: AppSession, payload: InvestigateRequest | DiscoveryRunRequest
+) -> StreamingResponse:
+    try:
+        run = session.begin(payload.run_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
-    event_queue: queue.Queue[tuple[str, Any] | None] = queue.Queue()
+    events: queue.Queue[tuple[str, Any]] = queue.Queue()
 
-    def on_step(step_name: str, step_payload: dict[str, Any]) -> None:
-        event_queue.put(("step", {"step": step_name, "payload": step_payload}))
+    def on_step(name: str, data: dict[str, Any]) -> None:
+        run.check()
+        events.put(("step", {"step": name, "payload": data}))
+
+    def on_candidate(position: int, total: int, candidate: CandidateFinding) -> None:
+        run.check()
+        events.put(
+            (
+                "candidate_start",
+                {
+                    "position": position,
+                    "total": total,
+                    "description": candidate.description,
+                },
+            )
+        )
+
+    def on_finding(finding: Finding) -> None:
+        session.publish(run, finding)
+        events.put(("finding", finding.model_dump(mode="json")))
+        if finding.error:
+            raise RuntimeError(finding.error)
 
     def worker() -> None:
+        ok = False
         try:
-            agent = session.build_agent()
-            finding = agent.investigate(question, on_step=on_step)
-            session.record_store.save(finding, session_id=session.state.session_id)
-            event_queue.put(("finding", finding.model_dump(mode="json")))
+            agent = session.build_agent(run)
+            run.check()
+            if isinstance(payload, InvestigateRequest):
+                on_finding(agent.investigate(payload.question.strip(), on_step=on_step))
+            else:
+                agent.discover(
+                    on_step=on_step,
+                    indices=payload.indices,
+                    max_candidates=payload.max_candidates,
+                    on_candidate=on_candidate,
+                    on_finding=on_finding,
+                )
+            ok = True
+        except RunCancelled:
+            events.put(("error", {"message": "Run stopped."}))
         except Exception as exc:
-            event_queue.put(("error", {"message": str(exc)}))
+            events.put(("error", {"message": str(exc)}))
         finally:
-            event_queue.put(None)
-
-    threading.Thread(target=worker, daemon=True).start()
+            session.release(run)
+            events.put(("done", {"ok": ok}))
 
     async def stream():
-        while True:
-            try:
-                item = event_queue.get_nowait()
-            except queue.Empty:
-                await asyncio.sleep(0.05)
-                continue
-            if item is None:
-                yield _sse("done", {"ok": True})
-                break
-            event_name, data = item
-            yield _sse(event_name, data)
+        try:
+            threading.Thread(target=worker, daemon=True).start()
+            while True:
+                try:
+                    name, data = events.get_nowait()
+                except queue.Empty:
+                    await asyncio.sleep(0.05)
+                    continue
+                yield _sse(name, data)
+                if name == "done":
+                    break
+        finally:
+            # Also stop on tab close or loss of the SSE connection.
+            session.release(run)
 
     return StreamingResponse(
         stream(),
@@ -407,84 +460,39 @@ async def investigate(payload: InvestigateRequest) -> StreamingResponse:
     )
 
 
-# ---------------------------------------------------------------------------
-# Routes: Autonomous Discovery
-# ---------------------------------------------------------------------------
+@app.post("/api/runs/{run_id}/cancel")
+def cancel_run(session: Session, run_id: uuid.UUID) -> dict[str, bool]:
+    session.cancel(run_id)
+    return {"ok": True}
+
+
+@app.post("/api/investigate")
+def investigate(session: Session, payload: InvestigateRequest) -> StreamingResponse:
+    if not payload.question.strip():
+        raise HTTPException(400, "Question cannot be empty.")
+    return _stream_run(session, payload)
 
 
 @app.get("/api/discovery/candidates")
-def get_discovery_candidates() -> dict[str, Any]:
-    if not session.dataset_store.is_loaded() or session.state.dataset_profile is None:
-        raise HTTPException(status_code=400, detail="Load a dataset first.")
-    df = session.dataset_store.get_frame()
-    engine = DiscoveryEngine()
-    candidates = engine.run(session.state.dataset_profile, df=df)
+def get_discovery_candidates(session: Session) -> dict[str, Any]:
+    try:
+        df, profile = session.dataset()
+    except HTTPException as exc:
+        raise HTTPException(400, "Load a dataset first.") from exc
+    candidates = DiscoveryEngine().run(profile, df=df)
     return _json_safe(
         {
+            "max_candidates": config.MAX_DISCOVERY_CANDIDATES,
             "candidates": [
-                {**c.model_dump(mode="json"), "index": idx}
-                for idx, c in enumerate(candidates)
-            ]
+                {**c.model_dump(mode="json"), "index": idx} for idx, c in enumerate(candidates)
+            ],
         }
     )
 
 
 @app.post("/api/discovery/run")
-async def run_discovery(payload: DiscoveryRunRequest) -> StreamingResponse:
-    if not session.dataset_store.is_loaded() or session.state.dataset_profile is None:
-        raise HTTPException(status_code=400, detail="Load a dataset first.")
-
-    df = session.dataset_store.get_frame()
-    engine = DiscoveryEngine()
-    all_candidates = engine.run(session.state.dataset_profile, df=df)
-    if payload.indices is not None:
-        selected = [all_candidates[i] for i in payload.indices if 0 <= i < len(all_candidates)]
-    else:
-        selected = all_candidates[: max(1, min(payload.max_candidates, 12))]
-
-    event_queue: queue.Queue[tuple[str, Any] | None] = queue.Queue()
-
-    def on_step(step_name: str, step_payload: dict[str, Any]) -> None:
-        event_queue.put(("step", {"step": step_name, "payload": step_payload}))
-
-    def worker() -> None:
-        try:
-            agent = session.build_agent()
-            for pos, cand in enumerate(selected, 1):
-                event_queue.put(
-                    (
-                        "candidate_start",
-                        {"position": pos, "total": len(selected), "description": cand.description},
-                    )
-                )
-                finding = agent._investigate_candidate(cand, on_step=on_step)
-                session.record_store.save(finding, session_id=session.state.session_id)
-                event_queue.put(("finding", finding.model_dump(mode="json")))
-        except Exception as exc:
-            event_queue.put(("error", {"message": str(exc)}))
-        finally:
-            event_queue.put(None)
-
-    threading.Thread(target=worker, daemon=True).start()
-
-    async def stream():
-        while True:
-            try:
-                item = event_queue.get_nowait()
-            except queue.Empty:
-                await asyncio.sleep(0.05)
-                continue
-            if item is None:
-                yield _sse("done", {"ok": True})
-                break
-            event_name, data = item
-            yield _sse(event_name, data)
-
-    return StreamingResponse(
-        stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+def run_discovery(session: Session, payload: DiscoveryRunRequest) -> StreamingResponse:
+    return _stream_run(session, payload)
 
 
 # ---------------------------------------------------------------------------
@@ -493,25 +501,28 @@ async def run_discovery(payload: DiscoveryRunRequest) -> StreamingResponse:
 
 
 @app.get("/api/sessions")
-def list_sessions() -> dict[str, Any]:
-    active_id = session.state.session_id
+def list_sessions(session: Session) -> dict[str, Any]:
+    state = session.state
+    active_id = state.session_id
     disk_sessions = session.record_store.list_sessions()
+    # Pre-migration records are shared local files without browser ownership.
+    disk_sessions.extend(InvestigationRecord().list_sessions())
     result: list[dict[str, Any]] = []
 
-    if session.state.findings:
+    if state.findings:
         result.append(
             {
                 "session_id": active_id,
                 "is_active": True,
-                "n_findings": len(session.state.findings),
-                "first_question": session.state.findings[0].question,
-                "created_at": session.state.findings[0].created_at.isoformat(),
-                "dataset_name": session.state.dataset_profile.source_path if session.state.dataset_profile else "",
+                "n_findings": len(state.findings),
+                "first_question": state.findings[0].question,
+                "created_at": state.findings[0].created_at.isoformat(),
+                "dataset_name": state.dataset_profile.source_path if state.dataset_profile else "",
             }
         )
 
     for s in disk_sessions:
-        if s["session_id"] == active_id and session.state.findings:
+        if s["session_id"] == active_id and state.findings:
             continue
         result.append(
             {
@@ -528,25 +539,37 @@ def list_sessions() -> dict[str, Any]:
 
 
 @app.get("/api/sessions/{session_id}")
-def get_session_findings(session_id: str) -> dict[str, Any]:
+def get_session_findings(session: Session, session_id: str) -> dict[str, Any]:
+    state = session.state
     if not _SESSION_ID_RE.fullmatch(session_id):
         raise HTTPException(status_code=400, detail="Invalid session_id format.")
 
-    if session_id == session.state.session_id and session.state.findings:
-        findings = [_json_safe(f.model_dump(mode="json")) for f in session.state.findings]
+    if session_id == state.session_id and state.findings:
+        findings = [_json_safe(f.model_dump(mode="json")) for f in state.findings]
         return {"session_id": session_id, "is_active": True, "findings": findings}
 
-    records = session.record_store.load_session(session_id)
+    records = session.record_store.load_session(session_id) or InvestigationRecord().load_session(
+        session_id
+    )
     if not records:
-        return {"session_id": session_id, "is_active": session_id == session.state.session_id, "findings": []}
+        return {
+            "session_id": session_id,
+            "is_active": session_id == state.session_id,
+            "findings": [],
+        }
 
     findings = [_json_safe(_normalize_disk_record(rec, idx)) for idx, rec in enumerate(records)]
     return {"session_id": session_id, "is_active": False, "findings": findings}
 
 
 @app.get("/api/sessions/{session_id}/export")
-def export_session(session_id: str, format: str = Query(default="json", pattern="^(json|md|ndjson)$")) -> Response:
-    data = get_session_findings(session_id)
+def export_session(
+    session: Session,
+    session_id: str,
+    format: str = Query(default="json", pattern="^(json|md|ndjson)$"),
+) -> Response:
+    state = session.state
+    data = get_session_findings(session, session_id)
     findings = data["findings"]
     short = session_id[:8]
 
@@ -565,8 +588,8 @@ def export_session(session_id: str, format: str = Query(default="json", pattern=
             headers={"Content-Disposition": f'attachment; filename="datachef_{short}.ndjson"'},
         )
     dataset_name = (
-        session.state.dataset_profile.source_path
-        if session.state.dataset_profile and session_id == session.state.session_id
+        state.dataset_profile.source_path
+        if state.dataset_profile and session_id == state.session_id
         else f"Session {short}"
     )
     content = _generate_markdown_report(findings, dataset_name)
@@ -578,6 +601,5 @@ def export_session(session_id: str, format: str = Query(default="json", pattern=
 
 
 @app.post("/api/session/reset")
-def reset_session() -> dict[str, Any]:
-    new_id = session.reset()
-    return {"session_id": new_id or str(uuid.uuid4())}
+def reset_session(session: Session) -> dict[str, Any]:
+    return {"session_id": session.reset()}

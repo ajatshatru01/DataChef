@@ -180,7 +180,10 @@ If you have [uv](https://github.com/astral-sh/uv) installed, you can run DataChe
 ```bash
 git clone https://github.com/ajatshatru01/DataChef.git
 cd DataChef
-uv run datachef
+uv sync --extra dev
+npm ci --prefix frontend
+# Start the backend, then run npm run dev --prefix frontend in a second terminal
+uv run uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 ---
@@ -251,7 +254,7 @@ HF_INFERENCE_PROVIDER=auto
 <a id="running-the-app"></a>
 ## Running the App
 
-Ensure your virtual environment is activated and frontend dependencies are installed once (`cd frontend && npm install`, requires Node.js 18+).
+Activate the virtual environment and run `npm ci --prefix frontend` once from the project root. Use Node.js 22 or newer.
 
 <a id="running-linux-macos"></a>
 ### Linux & macOS
@@ -277,7 +280,23 @@ npm run dev
 
 Open your browser at `http://localhost:5173`.
 
-> **Quick Exploration Tip:** Don't have a dataset ready? Use the built-in sample cards (**Ecommerce Orders** or **Titanic Passengers**) on the main upload page to test profiling and autonomous discovery immediately with zero setup.
+Try **Ecommerce Orders** or **Titanic Passengers** to profile a sample and inspect candidates locally. **Run Autonomous Discovery** asks the configured model to rank candidates. **Run Selected** investigates your choices directly. Both respect `DATACHEF_MAX_DISCOVERY_CANDIDATES` (default 6).
+
+### Sessions and history
+
+Run one backend process on localhost. Each tab has its own dataset, conversation and provider settings. Reloading the tab restores the active findings while the backend is running. Idle workspaces expire after four hours. **Stop** discards the unfinished investigation at the next processing step. An outstanding provider request may finish. Previously completed findings stay in the audit log.
+
+The audit log and exports contain real investigations only. Preview results stay in memory. New records are stored in a browser-specific subdirectory of `DATACHEF_INVESTIGATION_DIR`. Tabs in the same browser profile and origin share this history. Clearing site storage disconnects the browser from those records, which remain on disk. Older records in the root directory remain available to local clients. This local app has no user authentication.
+
+### Running the tests
+
+From the project root with the development dependencies installed, run the following commands.
+
+```bash
+python -m pytest
+npm test --prefix frontend
+npm run build --prefix frontend
+```
 
 ---
 

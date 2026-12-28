@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 
 import polars as pl
@@ -111,12 +112,20 @@ class InvestigationAgent:
     # Entry point: autonomous discovery
     # ------------------------------------------------------------------
 
-    def discover(self, on_step: Any | None = None) -> list[Finding]:
+    def discover(
+        self,
+        on_step: Any | None = None,
+        *,
+        indices: list[int] | None = None,
+        max_candidates: int | None = None,
+        on_candidate: Callable[[int, int, CandidateFinding], None] | None = None,
+        on_finding: Callable[[Finding], None] | None = None,
+    ) -> list[Finding]:
         """
         Run autonomous discovery mode.
 
         1. Generate candidates via DiscoveryEngine (deterministic, no API).
-        2. Ask the model to prioritize candidates (1 API call).
+        2. Ask the model to prioritize candidates unless the user chose them explicitly.
         3. Investigate each selected candidate via the standard loop.
         """
         if self._state.dataset_profile is None:
@@ -126,11 +135,27 @@ class InvestigationAgent:
         if not candidates:
             return []
 
-        selected_candidates = self._prioritize_candidates(candidates)
+        limit = config.MAX_DISCOVERY_CANDIDATES
+        if max_candidates is not None:
+            limit = min(limit, max_candidates)
+        if indices is None:
+            selected = self._prioritize_candidates(candidates)
+        else:
+            unique = list(dict.fromkeys(indices))
+            if any(i < 0 or i >= len(candidates) for i in unique):
+                raise ValueError("Invalid discovery selection. Refresh the candidate list.")
+            if len(unique) > limit:
+                raise ValueError(f"Select at most {limit} candidates.")
+            selected = [candidates[i] for i in unique]
+        selected = selected[:limit]
         findings: list[Finding] = []
-        for candidate in selected_candidates:
+        for position, candidate in enumerate(selected, 1):
+            if on_candidate:
+                on_candidate(position, len(selected), candidate)
             finding = self._investigate_candidate(candidate, on_step=on_step)
             findings.append(finding)
+            if on_finding:
+                on_finding(finding)
 
         return findings
 

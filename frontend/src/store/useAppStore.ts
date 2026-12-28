@@ -47,7 +47,7 @@ interface AppStore {
   sessionId: string;
   profile: DatasetProfile | null;
   sparklines: Record<string, SparklineData>;
-  setDataset: (profile: DatasetProfile, sessionId: string) => void;
+  setDataset: (profile: DatasetProfile, sessionId: string, findings?: Finding[]) => void;
   setSparklines: (sparklines: Record<string, SparklineData>) => void;
   clearDataset: (newSessionId: string) => void;
 
@@ -58,8 +58,8 @@ interface AppStore {
   setCandidates: (candidates: CandidateFinding[]) => void;
 
   findings: Finding[];
+  previewFindings: Finding[];
   addFinding: (finding: Finding) => void;
-  setFindings: (findings: Finding[]) => void;
 
   evidenceDrawer: EvidenceDrawerState;
   openEvidenceDrawer: (finding: Finding, opts?: { tab?: "evidence" | "claims" | "raw"; callId?: string | null; resultPath?: string | null }) => void;
@@ -70,7 +70,8 @@ interface AppStore {
   setSettingsOpen: (open: boolean) => void;
 
   activeRun: ActiveRunState;
-  startRun: (label: string) => void;
+  runController: AbortController | null;
+  startRun: (label: string) => AbortController;
   pushRunStep: (step: AgentStepName, payload: Record<string, unknown>) => void;
   finishRun: (label?: string) => void;
   failRun: (message: string) => void;
@@ -116,6 +117,7 @@ function formatStepDetail(step: AgentStepName, payload: Record<string, unknown>)
   return "Verifying numerical claims & composing monograph";
 }
 
+const idleRun: ActiveRunState = { running: false, label: "", startedAt: 0, steps: [], error: null, completed: false };
 const initialTheme = loadStoredTheme();
 applyThemeAttr(initialTheme);
 
@@ -151,11 +153,22 @@ export const useAppStore = create<AppStore>((set) => ({
   sessionId: "",
   profile: null,
   sparklines: {},
-  setDataset: (profile, sessionId) =>
-    set({ profile, sessionId, findings: [], candidates: [], sparklines: {} }),
+  setDataset: (profile, sessionId, findings = []) =>
+    set((s) => {
+      s.runController?.abort();
+      return {
+        profile, sessionId, findings, previewFindings: [], candidates: [], sparklines: {},
+        runController: null, activeRun: idleRun,
+        evidenceDrawer: { ...s.evidenceDrawer, open: false, finding: null },
+      };
+    }),
   setSparklines: (sparklines) => set({ sparklines }),
-  clearDataset: (newSessionId) =>
+  clearDataset: (newSessionId) => {
+    useAppStore.getState().runController?.abort();
     set({
+      runController: null,
+      activeRun: idleRun,
+      previewFindings: [],
       profile: null,
       sessionId: newSessionId,
       findings: [],
@@ -163,7 +176,8 @@ export const useAppStore = create<AppStore>((set) => ({
       sparklines: {},
       route: "ingestion",
       evidenceDrawer: { open: false, finding: null, activeTab: "evidence", selectedCallId: null, selectedResultPath: null },
-    }),
+    });
+  },
 
   providerStatus: null,
   setProviderStatus: (providerStatus) => set({ providerStatus }),
@@ -172,8 +186,13 @@ export const useAppStore = create<AppStore>((set) => ({
   setCandidates: (candidates) => set({ candidates }),
 
   findings: [],
-  addFinding: (finding) => set((s) => ({ findings: [...s.findings, finding] })),
-  setFindings: (findings) => set({ findings }),
+  previewFindings: [],
+  addFinding: (finding) => set((s) => {
+    if (finding.session_id !== s.sessionId) return s;
+    return finding.provider === "preview"
+      ? { previewFindings: [...s.previewFindings, finding] }
+      : { findings: [...s.findings, finding] };
+  }),
 
   evidenceDrawer: { open: false, finding: null, activeTab: "evidence", selectedCallId: null, selectedResultPath: null },
   openEvidenceDrawer: (finding, opts) =>
@@ -194,9 +213,12 @@ export const useAppStore = create<AppStore>((set) => ({
   settingsOpen: false,
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
 
-  activeRun: { running: false, label: "", startedAt: 0, steps: [], error: null, completed: false },
-  startRun: (label) =>
+  activeRun: idleRun,
+  runController: null,
+  startRun: (label) => {
+    const controller = new AbortController();
     set({
+      runController: controller,
       activeRun: {
         running: true,
         label,
@@ -205,7 +227,9 @@ export const useAppStore = create<AppStore>((set) => ({
         error: null,
         completed: false,
       },
-    }),
+    });
+    return controller;
+  },
   pushRunStep: (step, payload) =>
     set((s) => {
       const idx = STEP_ORDER.indexOf(step);
@@ -225,6 +249,7 @@ export const useAppStore = create<AppStore>((set) => ({
     }),
   finishRun: (label) =>
     set((s) => ({
+      runController: null,
       activeRun: {
         ...s.activeRun,
         running: false,
@@ -235,6 +260,7 @@ export const useAppStore = create<AppStore>((set) => ({
     })),
   failRun: (message) =>
     set((s) => ({
+      runController: null,
       activeRun: {
         ...s.activeRun,
         running: false,
@@ -244,7 +270,7 @@ export const useAppStore = create<AppStore>((set) => ({
       },
     })),
   dismissRun: () =>
-    set({ activeRun: { running: false, label: "", startedAt: 0, steps: [], error: null, completed: false } }),
+    set({ activeRun: idleRun }),
 
   toasts: [],
   pushToast: (message, tone = "info") => {

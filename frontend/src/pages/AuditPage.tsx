@@ -12,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import { FindingCard } from "../components/finding/FindingCard";
 import { Badge, Button, MonoLabel } from "../components/ui/Primitives";
-import { fetchSessionFindings, fetchSessions } from "../lib/api";
+import { exportSession, fetchSessionFindings, fetchSessions } from "../lib/api";
 import { formatTimestamp, shortId } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import type { Finding, SessionSummary } from "../types/datachef";
@@ -105,6 +105,9 @@ export function AuditPage() {
   };
 
   const exportSid = selectedSession === "active" ? sessionId : selectedSession;
+  const download = (format: "json" | "md") => {
+    exportSession(exportSid, format).catch((err) => pushToast(err.message, "error"));
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 md:px-6 pt-5 pb-20 space-y-6">
@@ -120,20 +123,14 @@ export function AuditPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <a
-            href={exportSid ? `/api/sessions/${encodeURIComponent(exportSid)}/export?format=json` : undefined}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[3px] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] text-[12px] font-medium text-[var(--ink-primary)] ${!exportSid || !filtered.length ? "opacity-45 pointer-events-none" : ""}`}
-          >
+          <Button size="sm" disabled={!exportSid || !filtered.length} onClick={() => download("json")}>
             <DownloadSimple className="w-3.5 h-3.5" />
             JSON
-          </a>
-          <a
-            href={exportSid ? `/api/sessions/${encodeURIComponent(exportSid)}/export?format=md` : undefined}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[3px] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] text-[12px] font-medium text-[var(--ink-primary)] ${!exportSid || !filtered.length ? "opacity-45 pointer-events-none" : ""}`}
-          >
+          </Button>
+          <Button size="sm" disabled={!exportSid || !filtered.length} onClick={() => download("md")}>
             <DownloadSimple className="w-3.5 h-3.5" />
             Markdown
-          </a>
+          </Button>
           <Button variant="plum" size="sm" disabled={!filtered.length} onClick={() => window.print()}>
             <Printer className="w-3.5 h-3.5" weight="duotone" />
             Print Monograph PDF

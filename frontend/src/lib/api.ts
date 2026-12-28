@@ -11,8 +11,50 @@ import type {
 
 const API_BASE = "/api";
 
+function workspaceId(key: "browser" | "tab", fresh = false): string {
+  const id = crypto.randomUUID();
+  try {
+    const storage = key === "browser" ? localStorage : sessionStorage;
+    const name = `datachef.${key}`;
+    const saved = storage.getItem(name);
+    if (saved && !fresh) return saved;
+    storage.setItem(name, id);
+  } catch {
+    // Storage may be unavailable in private browsing.
+  }
+  return id;
+}
+
+// Duplicating a tab can copy sessionStorage. Only the tab holding the lock
+// may resume this ID. Reloading releases the previous document's lock.
+function claimTab(id: string): Promise<string> {
+  if (!navigator.locks) return Promise.resolve(id);
+  return new Promise((resolve) => {
+    navigator.locks.request(`datachef.${id}`, { ifAvailable: true }, (lock) => {
+      if (!lock) {
+        resolve(claimTab(workspaceId("tab", true)));
+        return;
+      }
+      resolve(id);
+      return new Promise<void>((release) => {
+        window.addEventListener("pagehide", () => release(), { once: true });
+      });
+    }).catch(() => resolve(id));
+  });
+}
+
+const browserId = workspaceId("browser");
+const tabId = claimTab(workspaceId("tab"));
+
+async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  headers.set("X-DataChef-Browser", browserId);
+  headers.set("X-DataChef-Tab", await tabId);
+  return fetch(`${API_BASE}${url}`, { ...init, headers });
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${url}`, init);
+  const res = await apiFetch(url, init);
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {
@@ -69,7 +111,7 @@ export async function loadSampleDataset(name: "ecommerce" | "titanic"): Promise<
 }
 
 export async function fetchProfile(): Promise<{ profile: DatasetProfile; session_id: string } | null> {
-  const res = await fetch(`${API_BASE}/dataset/profile`);
+  const res = await apiFetch("/dataset/profile");
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Failed to fetch profile (${res.status})`);
   return res.json();
@@ -83,9 +125,8 @@ export async function fetchSparklines(): Promise<Record<string, SparklineData>> 
   return requestJson<Record<string, SparklineData>>("/dataset/sparklines");
 }
 
-export async function fetchDiscoveryCandidates(): Promise<CandidateFinding[]> {
-  const data = await requestJson<{ candidates: CandidateFinding[] }>("/discovery/candidates");
-  return data.candidates;
+export async function fetchDiscoveryCandidates(): Promise<{ candidates: CandidateFinding[]; max_candidates: number }> {
+  return requestJson("/discovery/candidates");
 }
 
 export async function fetchSessions(): Promise<{ active_session_id: string; sessions: SessionSummary[] }> {
@@ -100,15 +141,39 @@ export async function resetServerSession(): Promise<{ session_id: string }> {
   return requestJson("/session/reset", { method: "POST" });
 }
 
+export async function exportSession(sessionId: string, format: "json" | "md"): Promise<void> {
+  const res = await apiFetch(`/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`);
+  if (!res.ok) throw new Error(`Export failed (${res.status})`);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await res.blob());
+  link.download = `datachef_${sessionId.slice(0, 8)}.${format}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 export interface StreamCallbacks {
   onStep?: (step: string, payload: Record<string, unknown>) => void;
   onCandidateStart?: (payload: { position: number; total: number; description: string }) => void;
   onFinding?: (finding: Finding) => void;
-  onError?: (message: string) => void;
 }
 
-async function consumeSse(url: string, body: unknown, callbacks: StreamCallbacks, signal?: AbortSignal): Promise<void> {
-  const res = await fetch(`${API_BASE}${url}`, {
+async function consumeSse(url: string, body: object, callbacks: StreamCallbacks, signal?: AbortSignal): Promise<void> {
+  const runId = crypto.randomUUID();
+  const cancel = () => {
+    // A proxy can keep the upstream stream open after fetch is aborted.
+    void apiFetch(`/runs/${runId}/cancel`, { method: "POST", keepalive: true }).catch(() => {});
+  };
+  signal?.throwIfAborted();
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    await readStream(url, { ...body, run_id: runId }, callbacks, signal);
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
+async function readStream(url: string, body: object, callbacks: StreamCallbacks, signal?: AbortSignal): Promise<void> {
+  const res = await apiFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -132,7 +197,8 @@ async function consumeSse(url: string, body: unknown, callbacks: StreamCallbacks
 
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
+    signal?.throwIfAborted();
+    if (done) throw new Error("Connection closed before the run finished.");
     buffer += decoder.decode(value, { stream: true });
 
     const chunks = buffer.split("\n\n");
@@ -151,7 +217,11 @@ async function consumeSse(url: string, body: unknown, callbacks: StreamCallbacks
       if (eventName === "step") callbacks.onStep?.(parsed.step, parsed.payload || {});
       else if (eventName === "candidate_start") callbacks.onCandidateStart?.(parsed);
       else if (eventName === "finding") callbacks.onFinding?.(parsed as Finding);
-      else if (eventName === "error") callbacks.onError?.(parsed.message || "Unknown stream error");
+      else if (eventName === "error") throw new Error(parsed.message || "Unknown stream error");
+      else if (eventName === "done") {
+        if (!parsed.ok) throw new Error("Run failed.");
+        return;
+      }
     }
   }
 }

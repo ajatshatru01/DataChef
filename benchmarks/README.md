@@ -3,6 +3,7 @@
 [Implementation plan](implementation-plan.md) · [Study protocol](study-protocol.md) · [Literature review](literature-review.md)
 [Benchmark specification](benchmark-specification.md) · [Error taxonomy](error-taxonomy.md)
 [Generate development tables and review scenario drafts](generators/README.md)
+[Run evidence capture and replay controls](adapters/README.md)
 
 
 

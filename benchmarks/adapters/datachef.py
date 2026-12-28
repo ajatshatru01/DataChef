@@ -1,5 +1,7 @@
 """Native DataChef tool adapter for directly citable benchmark calculations."""
 
+from typing import Any
+
 import polars as pl
 
 from datachef import __version__
@@ -44,6 +46,11 @@ class DataChefAdapter:
         data, _ = registry.dispatch(tool, arguments, df)
         if "error" in data:
             return None
+        return self.project(tool, data)
+
+    @staticmethod
+    def project(tool: str, data: dict[str, Any]) -> Outputs:
+        """Map a native result to the stable paths used for replay."""
         outputs: Outputs = {}
         if tool == "compare_groups":
             # Group rank can change on count edits. Bind evidence to the group label.
@@ -54,7 +61,7 @@ class DataChefAdapter:
                     if path in outputs:
                         raise ValueError("Duplicate group label")
                     outputs[path] = row[field]
-        else:
+        elif tool == "get_column_stats":
             for column, stats in data.items():
                 for field in ("n_valid", "mean"):
                     if field in stats:

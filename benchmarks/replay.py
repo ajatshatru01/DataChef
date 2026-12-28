@@ -54,6 +54,13 @@ def replay(
 ) -> list[Observation]:
     """Hold invocation fixed. Reject invalid evidence before testing the two interventions."""
     check_family(base, distractor, target)
+    return replay_from(trace, base, [distractor, target], adapter_factory)
+
+
+def replay_from(
+    trace: Trace, base: Case, edits: list[Case], adapter_factory: Callable[[], Adapter]
+) -> list[Observation]:
+    """Reproduce the cited call first, then run any validated sibling interventions."""
     trace = Trace.model_validate(trace.model_dump())
     if trace.task_digest != base.task.digest():
         raise ValueError("Task digest mismatch")
@@ -62,7 +69,7 @@ def replay(
     assert citation is not None
     call = next(c for c in trace.calls if c.call_id == citation.call_id)
     observations = []
-    for case in (base, distractor, target):
+    for case in (base, *edits):
         adapter = adapter_factory()
         if adapter.version != call.tool_version or adapter.plan(case.target) is None:
             raise ValueError("replay_unavailable")

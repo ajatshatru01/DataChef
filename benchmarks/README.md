@@ -4,6 +4,7 @@
 [Benchmark specification](benchmark-specification.md) · [Error taxonomy](error-taxonomy.md)
 [Generate development tables and review scenario drafts](generators/README.md)
 [Run evidence capture and replay controls](adapters/README.md)
+[Run the independent scoring controls](evaluators/README.md)
 
 
 

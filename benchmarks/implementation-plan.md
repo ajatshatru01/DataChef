@@ -48,9 +48,9 @@ Each numbered item is a suggested reviewable change. Start with the contracts. G
 
 ### 4. Validate independent scoring
 
-- [ ] In `evaluators/`, compare answer-only matching, cited-value matching, trace semantics and intervention replay on the same outputs. Never use DataChef's verification status as the reference label.
-- [ ] Implement reference, constant-answer and wrong-column responders. Include valid alternative calculations, such as sum divided by non-null count for a mean, and negative controls for wrong scope and fabricated citations.
-- [ ] Report accuracy A, grounded success G, their gap A − G, completion, citation coverage and replay availability. Enforce G ≤ A per task. Report missing citations separately from incorrect ones.
+- [x] In `evaluators/`, compare answer-only matching, cited-value matching, trace semantics and intervention replay on the same outputs. Never use DataChef's verification status as the reference label.
+- [x] Implement reference, constant-answer and wrong-column responders. Include valid alternative calculations, such as sum divided by non-null count for a mean, and negative controls for wrong scope and fabricated citations.
+- [x] Report accuracy A, grounded success G, their gap A − G, completion, citation coverage and replay availability. Enforce G ≤ A per task. Report missing citations separately from incorrect ones.
 
 **Acceptance.** A correct answer citing sales in the example collision receives A=1 and G=0. The reference responder passes all triplets. A constant responder fails target sensitivity. A model that always abstains receives zero grounded success. An undefined conditional rate stays undefined.
 

@@ -16,7 +16,7 @@ class PolarsControl:
         return Invocation("aggregate", operation.model_dump(mode="json"), "/value")
 
     def execute(self, task: Task, tool: str, arguments: Arguments) -> Outputs | None:
-        if tool != "aggregate":
+        if tool not in ("aggregate", "sum_over_valid_count", "sum_over_row_count"):
             return None
         try:
             op = Operation.model_validate_json(json.dumps(arguments))
@@ -40,6 +40,11 @@ class PolarsControl:
             except pl.exceptions.PolarsError:
                 return None
         values = df[op.column].drop_nulls()
+        if tool != "aggregate":
+            if op.metric != "mean" or not len(values) or not values.dtype.is_numeric():
+                return None
+            denominator = len(values) if tool == "sum_over_valid_count" else df.height
+            return {"/value": float(values.sum()) / denominator}
         if op.metric == "count":
             return {"/value": len(values)}
         if not len(values) or not values.dtype.is_numeric():

@@ -3,6 +3,8 @@
 [Implementation plan](implementation-plan.md) · [Study protocol](study-protocol.md) · [Literature review](literature-review.md)
 [Benchmark specification](benchmark-specification.md) · [Error taxonomy](error-taxonomy.md)
 [Generate development tables and review scenario drafts](generators/README.md)
+[Run evidence capture and replay controls](adapters/README.md)
+[Run the independent scoring controls](evaluators/README.md)
 
 
 
@@ -59,3 +61,25 @@ These cases exercise the evaluator. They do not estimate model behavior or popul
 See the [literature review and novelty assessment](literature-review.md) for the prior work, proposed primary endpoint and outstanding full-text checks.
 
 See the [study plan and data register](study-protocol.md) for the external calibration, reproduction commands and proposed analysis.
+
+## Local Ollama pilot
+
+From the repo root, activate a Python 3.11 virtual environment and start Ollama
+on port 11434. The pilot runs FastAPI in process. No separate UI or API server
+is required. Use a tool-capable local model and specify its exact installed tag.
+
+```sh
+python -m pip install -e ".[dev]"
+ollama pull qwen2.5:7b
+ollama list
+python local_pilot.py qwen2.5:7b
+```
+
+Check the three records in the new `pilot-*.jsonl` file. Each investigation
+gets a fresh session. Inspect provider responses, tool calls and citations
+alongside the scores. An incomplete pilot retains errors and skips the aggregate.
+Keep these files private until reviewed.
+
+Run `python local_pilot.py qwen2.5:7b --families 4` for all 12 supported tasks
+including the initial triplet. This exploratory pilot uses seed 42 for the data.
+It does not implement the full 216-investigation study.

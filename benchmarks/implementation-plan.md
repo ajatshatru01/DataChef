@@ -40,17 +40,17 @@ Each numbered item is a suggested reviewable change. Start with the contracts. G
 
 ### 3. Capture and replay evidence
 
-- [ ] Implement a shared adapter interface and a DataChef adapter in `adapters/`. Check support for every operation and scope before scheduling a comparison. Record unsupported capabilities explicitly.
-- [ ] Record opaque call IDs, invocation order, arguments, tool version, input digest, execution outcome and the cited result path in a harness-owned log. Reject references to failed or future calls.
-- [ ] Implement `replay.py`. First reproduce the original result on unchanged data. Then rebind the same operation to each edited table with caching disabled. Run fresh investigations separately in isolated sessions.
+- [x] Implement a shared adapter interface and a DataChef adapter in `adapters/`. Check support for every operation and scope before scheduling a comparison. Record unsupported capabilities explicitly.
+- [x] Record opaque call IDs, invocation order, arguments, tool version, input digest, execution outcome and the cited result path in a harness-owned log. Reject references to failed or future calls.
+- [x] Implement `replay.py`. First reproduce the original result on unchanged data. Then rebind the same operation to each edited table with caching disabled. Run fresh investigations separately in isolated sessions.
 
 **Acceptance.** A sales calculation can return 42 on the collision table, yet fail the profit task on both edits. The replay test catches this even when a fresh agent run switches to profit. A stale cache cannot pass the unchanged-input check and both edits unnoticed.
 
 ### 4. Validate independent scoring
 
-- [ ] In `evaluators/`, compare answer-only matching, cited-value matching, trace semantics and intervention replay on the same outputs. Never use DataChef's verification status as the reference label.
-- [ ] Implement reference, constant-answer and wrong-column responders. Include valid alternative calculations, such as sum divided by non-null count for a mean, and negative controls for wrong scope and fabricated citations.
-- [ ] Report accuracy A, grounded success G, their gap A − G, completion, citation coverage and replay availability. Enforce G ≤ A per task. Report missing citations separately from incorrect ones.
+- [x] In `evaluators/`, compare answer-only matching, cited-value matching, trace semantics and intervention replay on the same outputs. Never use DataChef's verification status as the reference label.
+- [x] Implement reference, constant-answer and wrong-column responders. Include valid alternative calculations, such as sum divided by non-null count for a mean, and negative controls for wrong scope and fabricated citations.
+- [x] Report accuracy A, grounded success G, their gap A − G, completion, citation coverage and replay availability. Enforce G ≤ A per task. Report missing citations separately from incorrect ones.
 
 **Acceptance.** A correct answer citing sales in the example collision receives A=1 and G=0. The reference responder passes all triplets. A constant responder fails target sensitivity. A model that always abstains receives zero grounded success. An undefined conditional rate stays undefined.
 

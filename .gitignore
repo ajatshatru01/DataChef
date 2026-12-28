@@ -48,3 +48,6 @@ htmlcov/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local benchmark runs contain model responses and tool traces
+/pilot-*.jsonl

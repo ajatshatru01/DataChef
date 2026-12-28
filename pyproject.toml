@@ -37,7 +37,6 @@ dependencies = [
     "python-dotenv>=1.0",
     "requests>=2.31",
     # UI and visualization
-    "streamlit>=1.33",
     "plotly>=5.20",
     # Utilities
     # tokenizers: Apache 2.0 — fast BPE tokenizer for token budget estimation
@@ -53,9 +52,6 @@ dev = [
     "mypy>=1.10",
     "pre-commit>=3.7",
 ]
-
-[project.scripts]
-datachef = "datachef.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

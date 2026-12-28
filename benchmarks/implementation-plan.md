@@ -54,6 +54,17 @@ Each numbered item is a suggested reviewable change. Start with the contracts. G
 
 **Acceptance.** A correct answer citing sales in the example collision receives A=1 and G=0. The reference responder passes all triplets. A constant responder fails target sensitivity. A model that always abstains receives zero grounded success. An undefined conditional rate stays undefined.
 
+### 4.5. Pilot evaluation and inference diagnostics
+
+- [x] Preserve strict metrics and report a versioned sentence parser separately.
+- [x] Replay saved local pilots offline and test ambiguous claims, wrong evidence and partial runs.
+- [x] Record budgets, model identity, tool settings, latency, throughput and Ollama termination reasons.
+- [x] Provide opt-in context, thinking and compact tool settings.
+- [ ] Measure live speed and completion under matched settings and independently validate the parser before freezing it.
+
+See the [local pilot instructions](README.md#local-ollama-pilot) and
+[development scoring rules](evaluators/README.md).
+
 ### 5. Run the development study
 
 - [ ] Build `runner.py` with JSONL records and a run manifest containing code revision, input hashes, model revision, settings, tool and time budgets, seeds, latency and token usage. Redact sensitive information and preserve failures.

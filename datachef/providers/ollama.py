@@ -35,9 +35,14 @@ class OllamaProvider(BaseProvider):
         model_id: str | None = None,
         timeout: int | None = None,
         max_retries: int | None = None,
+        *,
+        num_ctx: int | None = None,
+        think: bool | None = None,
     ) -> None:
         self._host = (host if host is not None else config.OLLAMA_HOST).rstrip("/")
         self._model = model_id if model_id is not None else config.OLLAMA_MODEL
+        self._num_ctx = num_ctx
+        self._think = think
         self._timeout = timeout or config.REQUEST_TIMEOUT
         self._max_retries = max_retries if max_retries is not None else config.MAX_RETRIES
 
@@ -71,6 +76,11 @@ class OllamaProvider(BaseProvider):
                 "num_predict": max_tokens,
             },
         }
+
+        if self._num_ctx is not None:
+            payload["options"]["num_ctx"] = self._num_ctx
+        if self._think is not None:
+            payload["think"] = self._think
 
         # If tools provided and tool_choice is not "none"
         if tools and tool_choice != "none":

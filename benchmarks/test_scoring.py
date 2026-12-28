@@ -156,3 +156,20 @@ def test_replay_is_optional_and_missing_citation_keeps_correct_answer():
     assert result.evaluation.grounded and result.intervention_match is None
     uncited = score(case, attempt(case, "constant"), PolarsControl)
     assert uncited.evaluation.gap == 1 and uncited.evaluation.failure == "missing_citation"
+
+
+def test_api_reports_provider_failure(monkeypatch, tmp_path):
+    from datachef.providers.base import ProviderError
+
+    monkeypatch.setattr(config, "INVESTIGATION_DIR", tmp_path)
+    monkeypatch.setattr("api.session._sessions", {})
+    model = Mock()
+    model.model_id.return_value = "model"
+    model.provider_name.return_value = "ollama"
+    model.chat_completion.side_effect = ProviderError(
+        'Ollama request failed with status 401: {"signin_url":"https://example.org/private"}'
+    )
+    monkeypatch.setattr("api.session.get_provider", lambda **kw: model)
+    with TestClient(app) as client, pytest.raises(ValueError, match="status 401") as error:
+        investigate_api(generate()[0].task, client, lambda: pytest.fail("No submission"))
+    assert "private" not in str(error.value)

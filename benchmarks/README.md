@@ -83,3 +83,55 @@ Keep these files private until reviewed.
 Run `python local_pilot.py qwen2.5:7b --families 4` for all 12 supported tasks
 including the initial triplet. This exploratory pilot uses seed 42 for the data.
 It does not implement the full 216-investigation study.
+
+### Rescore a saved pilot without Ollama
+
+From the same virtual environment, run this on one original pilot file at a time.
+
+```powershell
+python -m benchmarks.rescore pilot-1798475047865194700.jsonl --output diagnostic.json
+```
+
+The command regenerates the development tasks from the dataset seed, checks task
+hashes and expected values, then replays the saved citations locally. It creates
+a separate report, refuses to overwrite files and leaves the JSONL unchanged.
+Omit `--output` to print only. Compare the source SHA-256 and retain the original
+code revision and environment. A tool version mismatch can prevent replay.
+Invalid rows, duplicate tasks, mixed settings, recorded provider errors and
+incomplete triplets suppress aggregate scores. Older files lack a planned
+family count, so entirely absent triplets cannot be detected for those runs.
+
+### Measure inference cost
+
+Use the same installed tag and budgets for every comparison. For example, in
+PowerShell, try the following exploratory conditions separately.
+
+```powershell
+$env:DATACHEF_MAX_WALL_SECONDS="600"
+$env:DATACHEF_MAX_TURNS="2"
+python local_pilot.py datachef-qwen:latest --context 8192
+python local_pilot.py datachef-qwen:latest --context 8192 --compact
+python local_pilot.py datachef-qwen:latest --context 8192 --think off
+```
+
+Omitting context or thinking overrides preserves Ollama defaults. Check that
+the model supports the requested thinking mode. Compact mode restricts the
+prompt and dispatcher to get_column_stats and compare_groups. Treat it as a
+separate agent configuration. Keep tools and budgets identical across models
+in a comparison. Record hardware, Ollama version and cold versus warm starts.
+The data seed controls generated tables only.
+
+Each row contains settings, Git revision, model digest, responses with usage,
+and an ordered list of inferences. Each inference includes a prompt hash,
+native done_reason and observed seconds including retries. Ollama's reported
+load, prompt and generation durations and throughput refer to the successful
+request. Missing measurements are null. The full row duration also includes
+upload, processing and evaluation. Inspect individual calls in PowerShell.
+
+```powershell
+Get-Content .\pilot-YOUR_RUN.jsonl | ForEach-Object {
+    ($_ | ConvertFrom-Json).inferences
+} | Format-Table seconds,load_seconds,prompt_seconds,generation_seconds,generation_tokens_per_second,done_reason
+```
+
+See [scoring rules](evaluators/README.md) for the two evaluation tracks.

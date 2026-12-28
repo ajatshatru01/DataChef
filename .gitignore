@@ -29,8 +29,9 @@ ENV/
 *.swp
 *.swo
 
-# Streamlit
-.streamlit/secrets.toml
+# Frontend
+frontend/node_modules/
+frontend/dist/
 
 # Jupyter
 .ipynb_checkpoints/

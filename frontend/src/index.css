@@ -1,0 +1,234 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   DataChef — Precision Mineral Instrumentation × Editorial Clarity
+   Default theme: dark (toggleable to light via data-theme on <html>)
+--------------------------------------------------------------------------- */
+
+:root,
+[data-theme="light"] {
+  --bg-canvas: #f8f6f1;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #f1eee7;
+  --bg-surface-inset: #ece8df;
+  --ink-primary: #181614;
+  --ink-secondary: #48443e;
+  --ink-muted: #6f6a61;
+  --ink-faint: #a49e94;
+  --border-hairline: rgba(24, 22, 20, 0.11);
+  --border-strong: rgba(24, 22, 20, 0.23);
+
+  /* Section-coded archival mineral pigments (restrained, unmistakable orientation) */
+  --sec-ingestion: #28587b;
+  --sec-ingestion-hover: #1f4663;
+  --sec-ingestion-tint: rgba(40, 88, 123, 0.09);
+
+  --sec-investigate: #1d6b67;
+  --sec-investigate-hover: #155552;
+  --sec-investigate-tint: rgba(29, 107, 103, 0.09);
+
+  --sec-discovery: #a35b16;
+  --sec-discovery-hover: #87490f;
+  --sec-discovery-tint: rgba(163, 91, 22, 0.1);
+
+  --sec-audit: #6d3b5e;
+  --sec-audit-hover: #562d49;
+  --sec-audit-tint: rgba(109, 59, 94, 0.09);
+
+  /* Legacy alias for primary steel controls */
+  --accent-steel: var(--sec-ingestion);
+  --accent-steel-hover: var(--sec-ingestion-hover);
+  --accent-steel-tint: var(--sec-ingestion-tint);
+  --on-accent: #ffffff;
+
+  /* Semantic verification & alert states */
+  --verify-emerald: #146c43;
+  --verify-emerald-tint: rgba(20, 108, 67, 0.09);
+  --warn-amber: #a8540d;
+  --warn-amber-tint: rgba(168, 84, 13, 0.1);
+  --error-rose: #b4233d;
+  --error-rose-tint: rgba(180, 35, 61, 0.09);
+
+  /* Drafting grid & floating chrome */
+  --grid-minor: rgba(24, 22, 20, 0.036);
+  --grid-major: rgba(24, 22, 20, 0.072);
+  --dock-glass: rgba(248, 246, 241, 0.88);
+  --shadow-float: 0 10px 30px rgba(24, 22, 20, 0.09), 0 1px 3px rgba(24, 22, 20, 0.05);
+  --backdrop-scrim: rgba(24, 22, 20, 0.24);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #0d0e10;
+  --bg-surface: #141519;
+  --bg-surface-elevated: #1b1d22;
+  --bg-surface-inset: #0a0b0d;
+  --ink-primary: #f2f0ea;
+  --ink-secondary: #b7b4ab;
+  --ink-muted: #84817a;
+  --ink-faint: #4d4b46;
+  --border-hairline: rgba(242, 240, 234, 0.1);
+  --border-strong: rgba(242, 240, 234, 0.22);
+
+  /* Section-coded mineral pigments tuned for dark charcoal */
+  --sec-ingestion: #66a0c7;
+  --sec-ingestion-hover: #7fb4d8;
+  --sec-ingestion-tint: rgba(102, 160, 199, 0.14);
+
+  --sec-investigate: #4eb0aa;
+  --sec-investigate-hover: #67c4be;
+  --sec-investigate-tint: rgba(78, 176, 170, 0.14);
+
+  --sec-discovery: #e09648;
+  --sec-discovery-hover: #eca85f;
+  --sec-discovery-tint: rgba(224, 150, 72, 0.15);
+
+  --sec-audit: #bc82aa;
+  --sec-audit-hover: #cd96bc;
+  --sec-audit-tint: rgba(188, 130, 170, 0.14);
+
+  --accent-steel: var(--sec-ingestion);
+  --accent-steel-hover: var(--sec-ingestion-hover);
+  --accent-steel-tint: var(--sec-ingestion-tint);
+  --on-accent: #0d0e10;
+
+  --verify-emerald: #34b37e;
+  --verify-emerald-tint: rgba(52, 179, 126, 0.14);
+  --warn-amber: #e59a38;
+  --warn-amber-tint: rgba(229, 154, 56, 0.14);
+  --error-rose: #eb5e78;
+  --error-rose-tint: rgba(235, 94, 120, 0.14);
+
+  --grid-minor: rgba(242, 240, 234, 0.032);
+  --grid-major: rgba(242, 240, 234, 0.068);
+  --dock-glass: rgba(13, 14, 16, 0.84);
+  --shadow-float: 0 12px 34px rgba(0, 0, 0, 0.45);
+  --backdrop-scrim: rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-serif: "Literata", Georgia, "Times New Roman", serif;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  /* Hairline focus ring (inside @layer base so utilities like focus-visible:outline-none win) */
+  :focus-visible {
+    outline: 1.5px solid var(--sec-ingestion);
+    outline-offset: 2px;
+  }
+}
+
+/* Precision drafting-paper minor/major grid */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--grid-major) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-major) 1px, transparent 1px),
+    linear-gradient(to right, var(--grid-minor) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-minor) 1px, transparent 1px);
+  background-size: 160px 160px, 160px 160px, 32px 32px, 32px 32px;
+}
+
+#root {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle archival scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+/* ---------------------------------------------------------------------------
+   Print / Save Monograph PDF Stylesheet
+--------------------------------------------------------------------------- */
+@media print {
+  :root,
+  [data-theme="dark"],
+  [data-theme="light"] {
+    --bg-canvas: #ffffff !important;
+    --bg-surface: #ffffff !important;
+    --bg-surface-elevated: #f5f3ee !important;
+    --bg-surface-inset: #f7f5f0 !important;
+    --ink-primary: #181614 !important;
+    --ink-secondary: #33302c !important;
+    --ink-muted: #5a554d !important;
+    --border-hairline: rgba(24, 22, 20, 0.2) !important;
+    --border-strong: rgba(24, 22, 20, 0.35) !important;
+    --sec-ingestion: #1f4663 !important;
+    --sec-investigate: #155552 !important;
+    --sec-discovery: #87490f !important;
+    --sec-audit: #562d49 !important;
+    --verify-emerald: #146c43 !important;
+    --warn-amber: #a8540d !important;
+    --error-rose: #b4233d !important;
+  }
+
+  body::before {
+    display: none !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  main {
+    padding-top: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .monograph-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    border-color: rgba(24, 22, 20, 0.3) !important;
+    margin-bottom: 24px !important;
+    box-shadow: none !important;
+  }
+}
+
+.print-only {
+  display: none;
+}

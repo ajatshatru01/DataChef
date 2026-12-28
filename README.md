@@ -119,7 +119,7 @@ To investigate datasets with AI reasoning, DataChef requires an inference engine
    ```
    *(On macOS and Linux systemd, Ollama automatically runs as a background service after installation).*
 
-> **Cloud Alternative (No local AI installation required):** If you prefer not to install Ollama locally, you can skip this step and use **Hugging Face** serverless inference instead by pasting a free API token directly in the app's sidebar.
+> **Cloud Alternative (No local AI installation required):** If you prefer not to install Ollama locally, you can skip this step and use **Hugging Face** serverless inference instead by pasting a free API token directly in the app's **Settings** drawer.
 
 <a id="installation-linux-macos"></a>
 ### Linux & macOS
@@ -180,7 +180,10 @@ If you have [uv](https://github.com/astral-sh/uv) installed, you can run DataChe
 ```bash
 git clone https://github.com/ajatshatru01/DataChef.git
 cd DataChef
-uv run datachef
+uv sync --extra dev
+npm ci --prefix frontend
+# Start the backend, then run npm run dev --prefix frontend in a second terminal
+uv run uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 ---
@@ -196,11 +199,11 @@ Once Ollama is running in the background (or a Hugging Face token is provided), 
 ### In-App UI Configuration
 
 You can configure and switch model providers directly within the running application:
-1. Launch DataChef and navigate to the sidebar.
-2. Expand the **Provider Settings** section under **Inference Engine**.
-3. Choose your provider (**Ollama** or **Hugging Face**).
-4. Enter your Hugging Face API key or customize your Ollama host and model name.
-5. Click **Apply Settings** to update the session immediately without restarting.
+1. Launch DataChef and open the **Settings** drawer from the gear icon in the header bar.
+2. Under **Engine & Preview**, choose your provider (**Ollama** or **Hugging Face**).
+3. Enter your Hugging Face API key or customize your Ollama host and model name.
+4. Click **Apply Settings** to update the session immediately without restarting.
+5. *(Optional)* Toggle **Design Preview** at the bottom of the drawer to explore the React interface with sample findings when no model server is running.
 
 <a id="hugging-face-inference-providers"></a>
 ### Hugging Face Inference Providers
@@ -208,7 +211,7 @@ You can configure and switch model providers directly within the running applica
 Run inference using hosted models through Hugging Face's serverless inference infrastructure.
 
 1. Create a Hugging Face token with **Inference Providers** permission at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens).
-2. Enter your token directly in the application's sidebar under **Provider Settings**, or set it in `.env`.
+2. Enter your token directly in the application's **Settings** drawer, or set it in `.env`.
 
 <a id="manual-configuration-via-env"></a>
 ### Manual Configuration via .env
@@ -251,44 +254,49 @@ HF_INFERENCE_PROVIDER=auto
 <a id="running-the-app"></a>
 ## Running the App
 
-Ensure your virtual environment is activated before launching the app.
+Activate the virtual environment and run `npm ci --prefix frontend` once from the project root. Use Node.js 22 or newer.
 
 <a id="running-linux-macos"></a>
 ### Linux & macOS
 
 ```bash
-# Option 1: Console entry point
-datachef
-
-# Option 2: Streamlit CLI directly
-streamlit run datachef/ui/app.py
-
-# Option 3: Python module syntax
-python3 -m streamlit run datachef/ui/app.py
+# Recommended: starts FastAPI (port 8000) and Vite dev server (port 5173) together
+./scripts/dev.sh
 ```
 
 <a id="running-windows"></a>
 ### Windows
 
-**PowerShell:**
+Start the two servers manually in separate terminals:
+
 ```powershell
-# Option 1: Console entry point
-datachef
+# Terminal 1: FastAPI backend wrapping the core datachef package
+uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
 
-# Option 2: Python module syntax
-python -m streamlit run datachef/ui/app.py
+# Terminal 2: React + Tailwind frontend
+cd frontend
+npm run dev
 ```
 
-**Command Prompt (cmd.exe):**
-```cmd
-datachef
-REM or
-python -m streamlit run datachef/ui/app.py
+Open your browser at `http://localhost:5173`.
+
+Try **Ecommerce Orders** or **Titanic Passengers** to profile a sample and inspect candidates locally. **Run Autonomous Discovery** asks the configured model to rank candidates. **Run Selected** investigates your choices directly. Both respect `DATACHEF_MAX_DISCOVERY_CANDIDATES` (default 6).
+
+### Sessions and history
+
+Run one backend process on localhost. Each tab has its own dataset, conversation and provider settings. Reloading the tab restores the active findings while the backend is running. Idle workspaces expire after four hours. **Stop** discards the unfinished investigation at the next processing step. An outstanding provider request may finish. Previously completed findings stay in the audit log.
+
+The audit log and exports contain real investigations only. Preview results stay in memory. New records are stored in a browser-specific subdirectory of `DATACHEF_INVESTIGATION_DIR`. Tabs in the same browser profile and origin share this history. Clearing site storage disconnects the browser from those records, which remain on disk. Older records in the root directory remain available to local clients. This local app has no user authentication.
+
+### Running the tests
+
+From the project root with the development dependencies installed, run the following commands.
+
+```bash
+python -m pytest
+npm test --prefix frontend
+npm run build --prefix frontend
 ```
-
-Open your browser at `http://localhost:8501`.
-
-> **Quick Exploration Tip:** Don't have a dataset ready? Use the built-in benchmark buttons (**"Load Sample: Ecommerce Orders"** or **"Load Sample: Titanic Passengers"**) on the Dataset Ingestion page to test profiling and autonomous discovery immediately with zero setup.
 
 ---
 
@@ -298,11 +306,9 @@ Open your browser at `http://localhost:8501`.
 - **Ollama connection warning:** Ensure Ollama is running (`ollama serve` or system service) and that `OLLAMA_MODEL` matches the name in `ollama list`.
 - **Hugging Face error:** Verify `HF_API_KEY`, model availability, and that the selected provider supports chat completions with tool calling.
 - **No useful tool calls:** Use a tool-capable model; very small local models may produce conversational text instead of structured function calls.
-- **Port 8501 already in use:** Specify a different port:
-  - Linux/macOS: `python3 -m streamlit run datachef/ui/app.py --server.port 8502`
-  - Windows: `python -m streamlit run datachef/ui/app.py --server.port 8502`
+- **Port already in use:** Stop existing processes on ports `5173` / `8000`, or run `uvicorn api.main:app --port 8001` and update the Vite proxy.
 - **PowerShell script execution disabled (Windows):** Run `Set-ExecutionPolicy -Scope Process Bypass` in that terminal session.
-- **Environment reset:** If configuration problems persist, delete `.env`, copy `.env.example` again, and restart Streamlit.
+- **Environment reset:** If configuration problems persist, delete `.env`, copy `.env.example` again, and restart the app.
 
 ---
 

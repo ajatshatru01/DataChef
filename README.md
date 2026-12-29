@@ -188,6 +188,8 @@ uv run uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
 
 ---
 
+For programmatic access, see the [versioned API guide](docs/api.md) for uploads, sessions, job streaming and exports.
+
 <a id="configuration"></a>
 ## Configuration
 

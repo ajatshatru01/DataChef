@@ -3,13 +3,13 @@
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from api.main import _normalize_disk_record, app
+from api.main import app
+from api.service import _normalize_disk_record
 from api.session import AppSession
 from datachef import config
 from datachef.context.models import Finding
@@ -27,22 +27,6 @@ def events(res):
         (name.removeprefix("event: "), json.loads(data))
         for name, data in (chunk.split("\ndata: ") for chunk in res.text.strip().split("\n\n"))
     ]
-
-
-@pytest.fixture
-def client():
-    with TestClient(app) as client:
-        yield client
-
-
-@pytest.fixture
-def provider(monkeypatch):
-    model = Mock()
-    model.model_id.return_value = "test-model"
-    model.provider_name.return_value = "test-provider"
-    model.chat_completion.return_value = response()
-    monkeypatch.setattr("api.session.get_provider", lambda **kwargs: model)
-    return model
 
 
 @pytest.fixture
@@ -158,7 +142,8 @@ def test_partial_discovery_failure_is_terminal(client, sid, provider):
     provider.chat_completion.side_effect = [response(), ProviderError("provider offline")]
     result = events(client.post("/api/discovery/run", json={"indices": [0, 1]}))
     assert result[-1] == ("done", {"ok": False})
-    assert result[-2][0] == "error" and "provider offline" in result[-2][1]["message"]
+    assert result[-2][0] == "error" and result[-2][1]["code"] == "run_failed"
+    assert "provider offline" not in result[-2][1]["message"]
     assert result[-3][1]["error"]
     assert client.get(f"/api/sessions/{sid}").json()["findings"][0]["error"] is None
 

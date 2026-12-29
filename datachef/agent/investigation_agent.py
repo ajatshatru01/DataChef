@@ -36,7 +36,13 @@ from datachef.context.models import (
     InvestigationState,
     ToolCallRecord,
 )
-from datachef.context.sanitizer import sanitize_tool_result
+from datachef.context.sanitizer import (
+    sanitize_error_message,
+    sanitize_tool_arguments,
+    sanitize_tool_result,
+    sanitize_tool_result_data,
+    wrap_untrusted_json,
+)
 from datachef.context.token_budget import truncate_to_tokens
 from datachef.providers.base import (
     BaseProvider,
@@ -87,18 +93,13 @@ class InvestigationAgent:
         Runs the bounded loop and returns a structured Finding.
         Thread-safety: each call creates a local sub-state snapshot.
         """
-        # Validate tool validator with current column names
-        validator = ToolValidator(self._registry, self._df.columns)
-        system_prompt = self._prompt_builder.build_system_prompt(discovery_mode=False)
-
-        # Build the messages list for this investigation
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": system_prompt}
-        ]
-        # Include existing conversational history (not tool records — those go in context)
-        for msg in self._state.conversation_history:
-            if msg.role in ("user", "assistant") and msg.tool_calls is None:
-                messages.append({"role": msg.role, "content": msg.content})
+        # Validate tool validator with current column names and privacy policy
+        validator = ToolValidator(
+            self._registry,
+            list(self._prompt_builder.aliases.reverse),
+            privacy_config=self._prompt_builder.privacy_config,
+        )
+        messages = self._prompt_builder.conversation_messages(self._state)
 
         return self._run_loop(
             question=user_message,
@@ -171,6 +172,9 @@ class InvestigationAgent:
         validator: ToolValidator,
         suggested_tools: list[str] | None = None,
         on_step: Any | None = None,
+        *,
+        prompt_question: str | None = None,
+        is_untrusted_question: bool = False,
     ) -> Finding:
         """
         Core bounded investigation loop.
@@ -210,17 +214,22 @@ class InvestigationAgent:
 
             # --- Build turn message ---
             turn_msg = self._prompt_builder.build_turn_message(
-                question=question,
+                question=prompt_question if prompt_question is not None else question,
                 state=sub_state,
                 is_final_turn=is_final,
+                is_untrusted_question=is_untrusted_question,
             )
             if retry_error_instruction:
                 turn_msg = f"{retry_error_instruction}\n\n{turn_msg}"
                 retry_error_instruction = None
             if suggested_tools and sub_state.turn_count == 0:
-                turn_msg += (
-                    f"\n\nSuggested starting tools: {', '.join(suggested_tools)}"
-                )
+                valid_suggestions = [
+                    t for t in suggested_tools if isinstance(t, str) and self._registry.has_tool(t)
+                ]
+                if valid_suggestions:
+                    turn_msg += (
+                        f"\n\nSuggested starting tools: {', '.join(valid_suggestions)}"
+                    )
 
             messages_copy = list(messages)  # don't mutate shared list
             messages_copy.append({"role": "user", "content": turn_msg})
@@ -293,11 +302,15 @@ class InvestigationAgent:
             try:
                 tool_calls = self._parser.parse(response)
             except ToolCallParseError as exc:
+                safe_parse_error = sanitize_error_message(str(exc), max_length=500)
                 messages.append({"role": "assistant", "content": response.content or ""})
                 messages.append(
                     {
                         "role": "user",
-                        "content": f"ERROR: Tool call rejected. Reason: {exc}",
+                        "content": wrap_untrusted_json(
+                            {"status": "parse_error", "error": safe_parse_error},
+                            label="TOOL PARSE ERROR",
+                        ),
                     }
                 )
                 continue
@@ -334,6 +347,7 @@ class InvestigationAgent:
                 if not content.strip():
                     content = _forced_conclusion(sub_state, limit_reason or "empty_response")
                 finding = self._composer.compose(
+                    aliases=self._prompt_builder.aliases,
                     state=sub_state,
                     question=question,
                     trigger=trigger,
@@ -348,25 +362,31 @@ class InvestigationAgent:
                 return self._remember_finding(finding, question, trigger)
 
             # --- Process tool calls ---
+            privacy = self._prompt_builder.privacy_config
+            assistant_tool_calls: list[dict[str, Any]] = [
+                {
+                    "id": tc.call_id,
+                    "type": "function",
+                    "function": {
+                        "name": tc.tool_name,
+                        "arguments": json.dumps(tc.arguments, ensure_ascii=True),
+                    },
+                }
+                for tc in tool_calls
+            ]
             messages.append({
                 "role": "assistant",
                 "content": response.content,
-                "tool_calls": [
-                    {
-                        "id": tc.call_id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.tool_name,
-                            "arguments": json.dumps(tc.arguments),
-                        },
-                    }
-                    for tc in tool_calls
-                ],
+                "tool_calls": assistant_tool_calls,
             })
-            for tc in tool_calls:
+            for idx, tc in enumerate(tool_calls):
                 if sub_state.tool_call_count >= config.MAX_TOOL_CALLS:
                     error_msg = (
                         "Tool call skipped because the investigation tool-call limit was reached."
+                    )
+                    assistant_tool_calls[idx]["function"]["arguments"] = json.dumps(
+                        sanitize_tool_arguments(tc.arguments, privacy=privacy),
+                        ensure_ascii=True,
                     )
                     sub_state.add_tool_record(
                         ToolCallRecord(
@@ -384,7 +404,14 @@ class InvestigationAgent:
                         {
                             "role": "tool",
                             "tool_call_id": tc.call_id,
-                            "content": f"ERROR: {error_msg}",
+                            "content": wrap_untrusted_json(
+                                {
+                                    "status": "limit_error",
+                                    "call_id": tc.call_id,
+                                    "message": error_msg,
+                                },
+                                label="TOOL VALIDATION ERROR",
+                            ),
                         }
                     )
                     continue
@@ -393,7 +420,11 @@ class InvestigationAgent:
                     on_step("validating", {"tool": tc.tool_name, "arguments": tc.arguments})
                 validation_error = validator.validate_and_format_error(tc.tool_name, tc.arguments)
                 if validation_error:
-                    safe_validation_error = sanitize_tool_result(validation_error, max_length=None)
+                    safe_validation_error = sanitize_error_message(validation_error, max_length=1_500)
+                    assistant_tool_calls[idx]["function"]["arguments"] = json.dumps(
+                        sanitize_tool_arguments(tc.arguments, privacy=privacy),
+                        ensure_ascii=True,
+                    )
                     record = ToolCallRecord(
                         call_id=tc.call_id,
                         turn_index=sub_state.turn_count,
@@ -408,38 +439,50 @@ class InvestigationAgent:
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc.call_id,
-                        "content": safe_validation_error,
+                        "content": wrap_untrusted_json(
+                            {
+                                "status": "validation_error",
+                                "call_id": tc.call_id,
+                                "message": safe_validation_error,
+                            },
+                            label="TOOL VALIDATION ERROR",
+                        ),
                     })
                     continue
 
+                local_args = self._prompt_builder.aliases.resolve(tc.arguments)
                 if on_step:
                     on_step("executing", {"tool": tc.tool_name, "arguments": tc.arguments})
                 result_dict, exec_ms = self._registry.dispatch(
-                    tc.tool_name, tc.arguments, self._df
+                    tc.tool_name, local_args, self._df
                 )
-                full_summary = sanitize_tool_result(
-                    _result_to_summary(result_dict, tc.tool_name),
-                    max_length=None,
+                sanitized_result = sanitize_tool_result_data(
+                    tc.tool_name,
+                    self._prompt_builder.aliases.result(tc.tool_name, result_dict),
+                    privacy=privacy,
+                )
+                full_summary = json.dumps(
+                    sanitized_result, indent=2, ensure_ascii=True, default=str
                 )
                 result_summary, result_truncated = truncate_to_tokens(
                     full_summary,
                     max_tokens=max(config.MAX_RESULT_TOKENS, 1),
                     suffix="\n... [result truncated to fit token budget]",
                 )
-                execution_succeeded = "error" not in result_dict
+                execution_succeeded = not isinstance(result_dict.get("error"), str)
 
                 if on_step:
                     on_step("evaluating", {"tool": tc.tool_name, "summary": result_summary, "exec_ms": exec_ms})
 
                 chart_json = None
                 if execution_succeeded:
-                    chart_json = self._try_build_chart(tc.tool_name, tc.arguments, result_dict)
+                    chart_json = self._try_build_chart(tc.tool_name, local_args, result_dict)
 
                 record = ToolCallRecord(
                     call_id=tc.call_id,
                     turn_index=sub_state.turn_count,
                     tool_name=tc.tool_name,
-                    arguments=tc.arguments,
+                    arguments=local_args,
                     result_summary=result_summary,
                     result_data=result_dict,
                     chart_json=chart_json,
@@ -447,13 +490,19 @@ class InvestigationAgent:
                     validation_passed=True,
                     execution_succeeded=execution_succeeded,
                     result_truncated=result_truncated,
-                    error_message=result_dict.get("error"),
+                    error_message=None if execution_succeeded else result_dict["error"],
                 )
                 sub_state.add_tool_record(record)
+                tool_msg_payload = {
+                    "call_id": tc.call_id,
+                    "tool_name": sanitize_tool_result(str(tc.tool_name), max_length=128),
+                    "truncated": result_truncated,
+                    "result": result_summary if result_truncated else sanitized_result,
+                }
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc.call_id,
-                    "content": result_summary,
+                    "content": wrap_untrusted_json(tool_msg_payload, label="TOOL RESULT"),
                 })
 
     def _finish_without_model(
@@ -486,6 +535,10 @@ class InvestigationAgent:
         """Store a completed finding without polluting chat history from discovery."""
         self._state.findings.append(finding)
         if trigger == "conversational":
+            policy = self._prompt_builder.privacy_config.model_dump()
+            if self._state.history_privacy is not None and self._state.history_privacy != policy:
+                self._state.conversation_history.clear()
+            self._state.history_privacy = policy
             self._state.add_message("user", question)
             self._state.add_message("assistant", finding.conclusion)
         return finding
@@ -502,14 +555,11 @@ class InvestigationAgent:
         if not candidates:
             return []
 
-        system_prompt = self._prompt_builder.build_system_prompt(discovery_mode=True)
         prio_msg = self._prompt_builder.build_discovery_prioritization_message(
             candidates, max_n
         )
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": prio_msg},
-        ]
+        messages = self._prompt_builder.build_initial_messages(discovery_mode=True)
+        messages.append({"role": "user", "content": prio_msg})
 
         try:
             response = self._provider.chat_completion(
@@ -538,18 +588,25 @@ class InvestigationAgent:
         self, candidate: CandidateFinding, on_step: Any | None = None
     ) -> Finding:
         """Run the standard investigation loop for a single discovery candidate."""
-        validator = ToolValidator(self._registry, self._df.columns)
-        system_prompt = self._prompt_builder.build_system_prompt(discovery_mode=False)
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": system_prompt}
+        validator = ToolValidator(
+            self._registry,
+            list(self._prompt_builder.aliases.reverse),
+            privacy_config=self._prompt_builder.privacy_config,
+        )
+        messages = self._prompt_builder.build_initial_messages(discovery_mode=False)
+        display_question = self._prompt_builder.build_discovery_candidate_payload(candidate)[
+            "description"
         ]
+        prompt_question = self._prompt_builder.build_discovery_candidate_question(candidate)
         return self._run_loop(
-            question=sanitize_tool_result(candidate.description, max_length=500),
+            question=display_question,
             trigger="discovery",
             messages=messages,
             validator=validator,
             suggested_tools=candidate.suggested_tools,
             on_step=on_step,
+            prompt_question=prompt_question,
+            is_untrusted_question=True,
         )
 
     # ------------------------------------------------------------------
@@ -624,16 +681,6 @@ class InvestigationAgent:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _result_to_summary(result: dict, tool_name: str) -> str:
-    """Convert a tool result dict to a concise text summary."""
-    if "error" in result:
-        return f"Error: {result['error']}"
-    try:
-        return json.dumps(result, indent=2, default=str)
-    except Exception:
-        return str(result)
 
 
 def _forced_conclusion(state: InvestigationState, reason: str) -> str:

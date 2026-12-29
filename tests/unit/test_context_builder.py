@@ -4,11 +4,18 @@ Unit tests for ContextBuilder.
 
 from __future__ import annotations
 
+import json
+
 import polars as pl
 
 from datachef.analytics.profiler import DatasetProfiler
 from datachef.context.context_builder import ContextBuilder
 from datachef.context.models import InvestigationState, ToolCallRecord
+
+
+def _parse_block(block: str) -> dict:
+    lines = block.splitlines()
+    return json.loads("\n".join(lines[1:-1]))
 
 
 def test_context_builder_schema_block():
@@ -22,11 +29,16 @@ def test_context_builder_schema_block():
 
     builder = ContextBuilder(profile)
     schema_block = builder.build_schema_block()
+    data = _parse_block(schema_block)
 
-    assert "customer_id" in schema_block
-    assert "spend" in schema_block
-    assert "category" in schema_block
-    assert "3 rows" in schema_block
+    assert data["row_count"] == 3
+    assert data["column_count"] == 3
+    col_names = [c["name"] for c in data["columns"]]
+    assert "customer_id" in col_names
+    assert "spend" in col_names
+    assert "category" in col_names
+    assert "test_context.csv" not in schema_block
+    assert "source_file" not in data
 
 
 def test_context_builder_turn_context_no_raw_rows():
@@ -50,9 +62,9 @@ def test_context_builder_turn_context_no_raw_rows():
 
     builder = ContextBuilder(profile)
     summary = builder.build_profile_summary()
-    assert "val_1" in summary
-    assert "val_2" in summary
-
+    data = _parse_block(summary)
+    assert "val_1" in json.dumps(data)
+    assert "val_2" in json.dumps(data)
 
 
 def test_context_builder_turn_instruction_intermediate_turn():

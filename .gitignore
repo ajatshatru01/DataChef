@@ -51,3 +51,6 @@ Thumbs.db
 
 # Local benchmark runs contain model responses and tool traces
 /pilot-*.jsonl
+
+# Local Ollama Modelfile
+/Modelfile

@@ -269,8 +269,19 @@ class DatasetProfiler:
 def _dataset_fingerprint(df: pl.DataFrame, source_path: str) -> str:
     """Return a stable fingerprint without persisting any raw rows."""
     path = Path(source_path)
-    if path.is_file():
-        identity = f"{path.resolve()}:{path.stat().st_mtime_ns}"
+    is_local_file = False
+    mtime_ns = 0
+    resolved = ""
+    try:
+        if path.is_file():
+            is_local_file = True
+            resolved = str(path.resolve())
+            mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        # Unreachable UNC/network paths or invalid OS paths fall back to row hashing
+        is_local_file = False
+    if is_local_file:
+        identity = f"{resolved}:{mtime_ns}"
     else:
         row_hashes = df.hash_rows(seed=0).to_list()
         identity = json.dumps(

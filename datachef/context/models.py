@@ -205,6 +205,7 @@ class InvestigationState(BaseModel):
     session_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     dataset_profile: DatasetProfile | None = None
     conversation_history: list[Message] = Field(default_factory=list)
+    history_privacy: dict[str, Any] | None = Field(default=None, exclude=True)
     tool_call_log: list[ToolCallRecord] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
     turn_count: int = 0

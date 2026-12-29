@@ -5,11 +5,13 @@ import {
   ChatCenteredText,
   Drop,
   PaperPlaneRight,
+  ShieldCheck,
   Stop,
   Warning,
 } from "@phosphor-icons/react";
 import { FindingCard } from "../components/finding/FindingCard";
 import { CornerMarks } from "../components/layout/CornerMarks";
+import { PayloadInspectorModal } from "../components/settings/PayloadInspectorModal";
 import { Button, MonoLabel } from "../components/ui/Primitives";
 import { streamInvestigate } from "../lib/api";
 import { createMockConversationalFinding, replayMockInvestigation } from "../lib/mockData";
@@ -47,6 +49,7 @@ export function InvestigatePage() {
   } = useAppStore();
 
   const [input, setInput] = useState("");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const findings = mockMode ? previewFindings : liveFindings;
 
   const conversationalFindings = useMemo(
@@ -162,6 +165,14 @@ export function InvestigatePage() {
         <strong className="text-[var(--ink-primary)] font-medium">{profile.source_path}</strong>
         <span className="tabular-nums">{formatInt(profile.row_count)} rows</span>
         <span className="tabular-nums">{formatInt(profile.column_count)} columns</span>
+        <button
+          type="button"
+          onClick={() => setInspectorOpen(true)}
+          className="ml-auto inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--verify-emerald)] cursor-pointer transition-colors"
+        >
+          <ShieldCheck className="w-3.5 h-3.5" weight="duotone" />
+          Inspect Payload
+        </button>
       </div>
 
       {/* Empty State Suggestion Grid (eyebrow removed, warning moved down into composer slot) */}
@@ -290,6 +301,11 @@ export function InvestigatePage() {
           </div>
         )}
       </div>
+      <PayloadInspectorModal
+        open={inspectorOpen}
+        onClose={() => setInspectorOpen(false)}
+        initialQuestion={input}
+      />
     </div>
   );
 }

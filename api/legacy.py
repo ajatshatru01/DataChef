@@ -14,7 +14,9 @@ from api import jobs, service
 from api.common import (
     DiscoveryRunRequest,
     InvestigateRequest,
+    PayloadPreviewRequest,
     PreviewOffset,
+    PrivacyUpdateRequest,
     ProviderUpdateRequest,
     Session,
     _json_safe,
@@ -59,6 +61,36 @@ def update_provider_settings(session: Session, payload: ProviderUpdateRequest) -
 @app.post("/api/provider/test")
 def test_provider(session: Session, payload: ProviderUpdateRequest | None = None) -> dict[str, Any]:
     return session.test_provider(payload.model_dump() if payload else None)
+
+
+@app.get("/api/privacy/settings")
+def get_privacy_settings(session: Session) -> dict[str, Any]:
+    return session.privacy_settings()
+
+
+@app.put("/api/privacy/settings")
+def update_privacy_settings(session: Session, payload: PrivacyUpdateRequest) -> dict[str, Any]:
+    try:
+        return session.update_privacy_settings(
+            redact_categorical_values=payload.redact_categorical_values,
+            max_column_name_length=payload.max_column_name_length,
+            max_categorical_value_length=payload.max_categorical_value_length,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/privacy/preview")
+def preview_outbound_payload(
+    session: Session, payload: PayloadPreviewRequest | None = None
+) -> dict[str, Any]:
+    body = payload or PayloadPreviewRequest()
+    return _json_safe(
+        session.outbound_payload_preview(
+            question=body.question,
+            discovery_mode=body.discovery_mode,
+        )
+    )
 
 
 # ---------------------------------------------------------------------------

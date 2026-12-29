@@ -47,6 +47,17 @@ class ProviderUpdateRequest(BaseModel):
     hf_model_id: str | None = None
 
 
+class PrivacyUpdateRequest(BaseModel):
+    redact_categorical_values: bool | None = None
+    max_column_name_length: int | None = Field(default=None, ge=4, le=1024)
+    max_categorical_value_length: int | None = Field(default=None, ge=4, le=4096)
+
+
+class PayloadPreviewRequest(BaseModel):
+    question: str | None = None
+    discovery_mode: bool = False
+
+
 class RunRequest(BaseModel):
     run_id: uuid.UUID = Field(default_factory=uuid.uuid4)
 

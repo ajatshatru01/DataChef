@@ -27,6 +27,18 @@ def _env(key: str, default: str) -> str:
     return os.environ.get(key, default)
 
 
+def _env_bool(key: str, default: bool) -> bool:
+    raw = os.environ.get(key)
+    if raw is None:
+        return default
+    lowered = raw.strip().lower()
+    if lowered in {"1", "true", "yes", "on"}:
+        return True
+    if lowered in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
 def _env_int(key: str, default: int) -> int:
     try:
         return int(os.environ.get(key, str(default)))
@@ -86,6 +98,14 @@ CONTEXT_HISTORY_N: int = _env_int("DATACHEF_CONTEXT_HISTORY_N", 3)
 TOKENIZER_PATH: str = _env("DATACHEF_TOKENIZER_PATH", "")
 
 # ---------------------------------------------------------------------------
+# Prompt privacy & untrusted metadata limits
+# ---------------------------------------------------------------------------
+
+REDACT_CATEGORICAL_VALUES: bool = _env_bool("DATACHEF_REDACT_CATEGORICAL_VALUES", False)
+MAX_COLUMN_NAME_LENGTH: int = _env_int("DATACHEF_MAX_COLUMN_NAME_LENGTH", 128)
+MAX_CATEGORICAL_VALUE_LENGTH: int = _env_int("DATACHEF_MAX_CATEGORICAL_VALUE_LENGTH", 200)
+
+# ---------------------------------------------------------------------------
 # Storage paths
 # ---------------------------------------------------------------------------
 
@@ -137,6 +157,13 @@ def validate(
     for name, value in positive_ints.items():
         if value <= 0:
             errors.append(f"{name} must be greater than zero (got {value}).")
+    min_length_ints = {
+        "DATACHEF_MAX_COLUMN_NAME_LENGTH": MAX_COLUMN_NAME_LENGTH,
+        "DATACHEF_MAX_CATEGORICAL_VALUE_LENGTH": MAX_CATEGORICAL_VALUE_LENGTH,
+    }
+    for name, value in min_length_ints.items():
+        if value < 4:
+            errors.append(f"{name} must be at least 4 (got {value}).")
     if MAX_RETRIES < 0:
         errors.append(f"DATACHEF_MAX_RETRIES must be zero or greater (got {MAX_RETRIES}).")
     if not 0 <= TEMPERATURE <= 2:

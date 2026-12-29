@@ -8,11 +8,18 @@ validated before any analytical function is executed.
 
 from __future__ import annotations
 
+import copy
 import time
 from typing import Any
 
 import polars as pl
 
+from datachef.context.sanitizer import (
+    TOOL_FAILURE,
+    PromptPrivacyConfig,
+    sanitize_column_name,
+    sanitize_tool_result,
+)
 from datachef.tools.definitions import TOOL_DEFINITIONS
 
 
@@ -34,8 +41,8 @@ class ToolRegistry:
     # ------------------------------------------------------------------
 
     def get_schemas(self) -> list[dict[str, Any]]:
-        """Return the list of tool schemas in OpenAI/HF function-calling format."""
-        return [defn["schema"] for defn in self._tools.values()]
+        """Return a defensive copy of tool schemas in OpenAI/HF function-calling format."""
+        return copy.deepcopy([defn["schema"] for defn in self._tools.values()])
 
     def tool_names(self) -> list[str]:
         return list(self._tools.keys())
@@ -66,9 +73,9 @@ class ToolRegistry:
         t0 = time.perf_counter()
         try:
             result = defn["handler"](df, **arguments)
-        except Exception as exc:
-            # Catch analytical errors and surface them as structured results
-            result = {"error": f"Tool execution error: {exc}"}
+        except Exception:
+            # Native exceptions can include raw cells, paths and query plans.
+            result = {"error": TOOL_FAILURE}
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
         return result, elapsed_ms
 
@@ -79,9 +86,38 @@ class ToolValidator:
     and the loaded dataset's column list.
     """
 
-    def __init__(self, registry: ToolRegistry, column_names: list[str]) -> None:
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        column_names: list[str],
+        privacy_config: PromptPrivacyConfig | None = None,
+    ) -> None:
         self._registry = registry
         self._column_names = set(column_names)
+        self._privacy_config = privacy_config
+
+    def _safe_col_list(self, limit: int = 50) -> list[str]:
+        policy = (
+            self._privacy_config
+            if self._privacy_config is not None
+            else PromptPrivacyConfig.from_config()
+        )
+        sorted_cols = sorted(self._column_names)
+        safe = [
+            sanitize_column_name(c, max_length=policy.max_column_name_length)
+            for c in sorted_cols[:limit]
+        ]
+        if len(sorted_cols) > limit:
+            safe.append(f"... (+{len(sorted_cols) - limit} more)")
+        return safe
+
+    def _safe_col(self, name: str) -> str:
+        policy = (
+            self._privacy_config
+            if self._privacy_config is not None
+            else PromptPrivacyConfig.from_config()
+        )
+        return sanitize_column_name(name, max_length=policy.max_column_name_length)
 
     def validate(
         self,
@@ -97,8 +133,9 @@ class ToolValidator:
 
         # 1. Tool must exist
         if not self._registry.has_tool(tool_name):
+            safe_tool = sanitize_tool_result(str(tool_name), max_length=128)
             errors.append(
-                f"Tool '{tool_name}' does not exist. "
+                f"Tool '{safe_tool}' does not exist. "
                 f"Available tools: {self._registry.tool_names()}"
             )
             return errors  # Stop here — no schema to check against
@@ -117,7 +154,8 @@ class ToolValidator:
         # model-generated data from reaching handlers through **kwargs.
         unknown = sorted(set(arguments) - set(properties))
         if unknown:
-            errors.append(f"Unexpected parameter(s): {unknown}.")
+            safe_unknown = [sanitize_tool_result(str(k), max_length=64) for k in unknown[:20]]
+            errors.append(f"Unexpected parameter(s): {safe_unknown}.")
 
         # Validate JSON-schema types and numeric/list bounds before doing any
         # semantic validation such as checking column names.
@@ -138,15 +176,16 @@ class ToolValidator:
             if param_name in column_params and isinstance(value, str):
                 if value and value not in self._column_names:
                     errors.append(
-                        f"Column '{value}' (parameter '{param_name}') does not exist in the dataset. "
-                        f"Valid column names are: {sorted(self._column_names)}"
+                        f"Column '{self._safe_col(value)}' (parameter '{param_name}') "
+                        f"does not exist in the dataset. "
+                        f"Valid column names are: {self._safe_col_list()}"
                     )
             elif param_name == "columns" and isinstance(value, list):
-                invalid = [c for c in value if c not in self._column_names]
+                invalid = [self._safe_col(c) for c in value if c not in self._column_names][:20]
                 if invalid:
                     errors.append(
                         f"The following column names are invalid: {invalid}. "
-                        f"Valid column names are: {sorted(self._column_names)}"
+                        f"Valid column names are: {self._safe_col_list()}"
                     )
 
         # 4. Enum validation
@@ -154,8 +193,9 @@ class ToolValidator:
             prop = properties.get(param_name, {})
             allowed = prop.get("enum")
             if allowed and value not in allowed:
+                safe_val = sanitize_tool_result(str(value), max_length=128)
                 errors.append(
-                    f"Parameter '{param_name}' must be one of {allowed}, got '{value}'."
+                    f"Parameter '{param_name}' must be one of {allowed}, got '{safe_val}'."
                 )
 
         return errors

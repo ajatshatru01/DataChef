@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import threading
 import time
+from ipaddress import ip_address
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import polars as pl
@@ -15,12 +17,25 @@ from api.schemas import Error, Job, JobStatus, SessionInfo
 from datachef import config
 from datachef.agent.investigation_agent import InvestigationAgent
 from datachef.agent.prompt_builder import PromptBuilder
+from datachef.analytics.discovery_engine import DiscoveryEngine
 from datachef.analytics.profiler import DatasetProfiler
 from datachef.context.dataset_store import DatasetStore
 from datachef.context.models import DatasetProfile, Finding, InvestigationState
+from datachef.context.sanitizer import PromptPrivacyConfig
 from datachef.persistence.investigation_record import InvestigationRecord
 from datachef.providers.registry import get_provider
 from datachef.tools.registry import ToolRegistry
+
+
+def _is_local_ollama(host: str) -> bool:
+    """Only label explicit loopback endpoints local. Never resolve DNS here."""
+    try:
+        url = urlsplit(host)
+        if url.scheme not in {"http", "https"} or not url.hostname or "\\" in url.netloc:
+            return False
+        return url.hostname == "localhost" or ip_address(url.hostname).is_loopback
+    except ValueError:
+        return False
 
 
 class RunCancelled(Exception):
@@ -40,6 +55,7 @@ class Run:
             session_id=state.session_id,
             dataset_profile=state.dataset_profile,
             conversation_history=list(state.conversation_history),
+            history_privacy=state.history_privacy,
         )
 
     def snapshot(self) -> Job:
@@ -99,6 +115,7 @@ class AppSession:
         self.ollama_model: str = config.OLLAMA_MODEL
         self.hf_api_key: str = config.HF_API_KEY
         self.hf_model_id: str = config.HF_MODEL_ID
+        self.privacy_config: PromptPrivacyConfig = PromptPrivacyConfig.from_config()
 
     def begin(self, run_id: UUID, session_id: str | None = None) -> Run:
         with self._lock:
@@ -155,6 +172,7 @@ class AppSession:
             self.state.findings.append(finding)
             run.emit("finding", finding.model_dump(mode="json"))
             self.state.conversation_history = list(run.state.conversation_history)
+            self.state.history_privacy = run.state.history_privacy
 
     def _prepare_replacement(self) -> None:
         """Called under the workspace lock. Independent jobs require explicit cancellation."""
@@ -404,6 +422,98 @@ class AppSession:
             "message": f"Unknown provider '{prov}'.",
         }
 
+    def privacy_settings(self) -> dict[str, Any]:
+        with self._lock:
+            return self.privacy_config.model_dump()
+
+    def update_privacy_settings(
+        self,
+        *,
+        redact_categorical_values: bool | None = None,
+        max_column_name_length: int | None = None,
+        max_categorical_value_length: int | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            current = self.privacy_config.model_dump()
+            if redact_categorical_values is not None:
+                current["redact_categorical_values"] = bool(redact_categorical_values)
+            if max_column_name_length is not None:
+                current["max_column_name_length"] = max_column_name_length
+            if max_categorical_value_length is not None:
+                current["max_categorical_value_length"] = max_categorical_value_length
+            updated = PromptPrivacyConfig.model_validate(current)
+            if updated != self.privacy_config:
+                if self.active_run is not None:
+                    raise HTTPException(409, "Finish or cancel the run before changing privacy settings.")
+                self.state.conversation_history.clear()
+                self.state.history_privacy = None
+                self.privacy_config = updated
+            return self.privacy_config.model_dump()
+
+    def outbound_payload_preview(
+        self,
+        *,
+        question: str | None = None,
+        discovery_mode: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            provider = self.provider
+            model = self.active_model()
+            privacy = self.privacy_config.model_copy()
+            profile = self.state.dataset_profile
+            df = self.dataset_store.get_frame() if self.dataset_store.is_loaded() else None
+            registry = self.tool_registry
+
+            is_remote = provider != "ollama" or not _is_local_ollama(self.ollama_host)
+            state = InvestigationState(
+                conversation_history=list(self.state.conversation_history),
+                history_privacy=self.state.history_privacy,
+            )
+
+        if profile is None:
+            empty_profile = DatasetProfile(
+                source_path="",
+                row_count=0,
+                column_count=0,
+            )
+            prompt_builder = PromptBuilder(
+                profile=empty_profile,
+                registry=registry,
+                privacy_config=privacy,
+            )
+            preview = prompt_builder.inspect_outbound_payload(
+                discovery_mode=discovery_mode, system_only=True
+            )
+            return {
+                "provider": provider,
+                "model": model,
+                "is_remote_provider": is_remote,
+                "dataset_loaded": False,
+                **preview,
+            }
+
+        prompt_builder = PromptBuilder(
+            profile=profile,
+            registry=registry,
+            privacy_config=privacy,
+        )
+        candidates = (
+            DiscoveryEngine().run(profile, df=df) if discovery_mode and df is not None else None
+        )
+        preview = prompt_builder.inspect_outbound_payload(
+            question=question,
+            state=state,
+            discovery_mode=discovery_mode,
+            candidates=candidates,
+        )
+        return {
+            "provider": provider,
+            "model": model,
+            "is_remote_provider": is_remote,
+            "dataset_loaded": True,
+            **preview,
+        }
+
     def build_agent(self, run: Run) -> InvestigationAgent:
         with self._lock:
             run.check()
@@ -419,6 +529,7 @@ class AppSession:
             prompt_builder = PromptBuilder(
                 profile=self.state.dataset_profile,
                 registry=self.tool_registry,
+                privacy_config=self.privacy_config.model_copy(),
             )
             return InvestigationAgent(
                 provider=provider,

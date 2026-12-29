@@ -21,6 +21,7 @@ from datachef.context.models import (
     NumericalClaim,
     ToolCallRecord,
 )
+from datachef.context.sanitizer import ColumnAliases
 
 # Relative and absolute tolerances when comparing exact claimed vs. computed numbers
 _REL_TOL = 1e-4
@@ -44,6 +45,7 @@ class FindingComposer:
         hit_limit: bool = False,
         limit_reason: str | None = None,
         error: str | None = None,
+        aliases: ColumnAliases | None = None,
     ) -> Finding:
         """
         Build a Finding from the accumulated investigation state.
@@ -74,7 +76,12 @@ class FindingComposer:
             r for r in state.tool_call_log
             if r.validation_passed and r.execution_succeeded
         ]
-        record_by_id = {r.call_id: r for r in successful_records}
+        # Claims use the model-visible keys. Preserve original data for replay.
+        record_by_id = {
+            r.call_id: r.model_copy(update={"result_data": aliases.result(r.tool_name, r.result_data)})
+            if aliases else r
+            for r in successful_records
+        }
 
         if draft is not None:
             conclusion = draft.conclusion

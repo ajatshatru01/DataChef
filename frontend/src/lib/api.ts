@@ -2,7 +2,9 @@ import type {
   CandidateFinding,
   DatasetProfile,
   Finding,
+  OutboundPayloadPreview,
   PreviewResponse,
+  PrivacySettings,
   ProviderStatus,
   ProviderTestResult,
   SessionSummary,
@@ -97,6 +99,31 @@ export async function testProviderConnection(payload: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchPrivacySettings(): Promise<PrivacySettings> {
+  return requestJson<PrivacySettings>("/privacy/settings");
+}
+
+export async function updatePrivacySettings(
+  payload: Partial<PrivacySettings>
+): Promise<PrivacySettings> {
+  return requestJson<PrivacySettings>("/privacy/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchOutboundPayloadPreview(payload?: {
+  question?: string;
+  discovery_mode?: boolean;
+}): Promise<OutboundPayloadPreview> {
+  return requestJson<OutboundPayloadPreview>("/privacy/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload ?? {}),
   });
 }
 

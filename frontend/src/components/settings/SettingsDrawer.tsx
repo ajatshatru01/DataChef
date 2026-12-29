@@ -5,11 +5,18 @@ import {
   CircleNotch,
   Eye,
   EyeSlash,
+  ShieldCheck,
   X,
 } from "@phosphor-icons/react";
 import { useAppStore } from "../../store/useAppStore";
-import { testProviderConnection, updateProviderSettings } from "../../lib/api";
+import {
+  fetchPrivacySettings,
+  testProviderConnection,
+  updatePrivacySettings,
+  updateProviderSettings,
+} from "../../lib/api";
 import { Button, MonoLabel } from "../ui/Primitives";
+import { PayloadInspectorModal } from "./PayloadInspectorModal";
 import type { ProviderTestResult } from "../../types/datachef";
 
 export function SettingsDrawer() {
@@ -32,6 +39,11 @@ export function SettingsDrawer() {
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null);
+  const [redactValues, setRedactValues] = useState(false);
+  const [maxColLen, setMaxColLen] = useState(128);
+  const [maxValLen, setMaxValLen] = useState(200);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
 
   useEffect(() => {
     if (settingsOpen && providerStatus) {
@@ -42,6 +54,38 @@ export function SettingsDrawer() {
       setTestResult(null);
     }
   }, [settingsOpen, providerStatus]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    fetchPrivacySettings()
+      .then((privacy) => {
+        setRedactValues(privacy.redact_categorical_values);
+        setMaxColLen(privacy.max_column_name_length);
+        setMaxValLen(privacy.max_categorical_value_length);
+      })
+      .catch(() => {
+        // Keep current values when backend is unreachable
+      });
+  }, [settingsOpen]);
+
+  const handleSavePrivacy = async () => {
+    setSavingPrivacy(true);
+    try {
+      const updated = await updatePrivacySettings({
+        redact_categorical_values: redactValues,
+        max_column_name_length: Math.max(4, Math.min(1024, Math.trunc(maxColLen) || 128)),
+        max_categorical_value_length: Math.max(4, Math.min(4096, Math.trunc(maxValLen) || 200)),
+      });
+      setRedactValues(updated.redact_categorical_values);
+      setMaxColLen(updated.max_column_name_length);
+      setMaxValLen(updated.max_categorical_value_length);
+      pushToast("Privacy settings saved. Changes reset model conversation history.", "success");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Failed to save privacy settings", "error");
+    } finally {
+      setSavingPrivacy(false);
+    }
+  };
 
   const handleTest = async () => {
     setTesting(true);
@@ -94,6 +138,7 @@ export function SettingsDrawer() {
     : providerStatus?.local_models || [];
 
   return (
+    <>
     <AnimatePresence>
       {settingsOpen && (
         <>
@@ -147,7 +192,7 @@ export function SettingsDrawer() {
                         : "text-[var(--ink-muted)]"
                     }`}
                   >
-                    Ollama (Local)
+                    Ollama
                   </button>
                   <button
                     type="button"
@@ -256,6 +301,98 @@ export function SettingsDrawer() {
                 </div>
               </div>
 
+              {/* Privacy & Prompt Sanitization */}
+              <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[var(--verify-emerald)]" weight="duotone" />
+                  <MonoLabel>Privacy &amp; Sanitization</MonoLabel>
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium text-[var(--ink-primary)]">
+                      Redact categorical values
+                    </div>
+                    <p className="text-[11.5px] text-[var(--ink-muted)] mt-0.5 leading-snug">
+                      Replace category labels with [REDACTED] before sending metadata or tool results.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label="Toggle categorical value redaction"
+                    aria-checked={redactValues}
+                    onClick={() => setRedactValues((v) => !v)}
+                    className={`relative w-8 h-[18px] rounded-[2px] border transition-colors cursor-pointer shrink-0 ${
+                      redactValues
+                        ? "bg-[var(--verify-emerald)] border-[var(--verify-emerald)]"
+                        : "bg-[var(--bg-surface-inset)] border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <span
+                      className={`block w-3 h-3 rounded-[1px] transition-transform ${
+                        redactValues
+                          ? "bg-[var(--on-accent)] translate-x-[15px]"
+                          : "bg-[var(--ink-secondary)] translate-x-[2px]"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="block space-y-1">
+                    <MonoLabel>Max Col Len</MonoLabel>
+                    <input
+                      type="number"
+                      min={4}
+                      max={1024}
+                      value={maxColLen}
+                      onChange={(e) => setMaxColLen(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg-surface-inset)] font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-primary)]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <MonoLabel>Max Value Len</MonoLabel>
+                    <input
+                      type="number"
+                      min={4}
+                      max={4096}
+                      value={maxValLen}
+                      onChange={(e) => setMaxValLen(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg-surface-inset)] font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-primary)]"
+                    />
+                  </label>
+                </div>
+
+                <p className="text-[11.5px] text-[var(--ink-muted)]">
+                  Changing privacy settings clears the model’s conversation history.
+                  Saved findings stay available.
+                </p>
+                <div className="flex flex-col gap-2 pt-0.5">
+                  <Button
+                    variant="secondary"
+                    onClick={handleSavePrivacy}
+                    disabled={savingPrivacy}
+                    className="w-full"
+                  >
+                    {savingPrivacy ? (
+                      <CircleNotch className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" weight="bold" />
+                    )}
+                    Save Privacy Settings
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => setInspectorOpen(true)}
+                    className="w-full"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" weight="duotone" />
+                    Inspect Outbound Payload
+                  </Button>
+                </div>
+              </div>
+
               {/* Compact Design Preview toggle matching sibling settings style */}
               <div className="pt-4 border-t border-[var(--border-hairline)] flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -298,5 +435,7 @@ export function SettingsDrawer() {
         </>
       )}
     </AnimatePresence>
+    <PayloadInspectorModal open={inspectorOpen} onClose={() => setInspectorOpen(false)} />
+  </>
   );
 }

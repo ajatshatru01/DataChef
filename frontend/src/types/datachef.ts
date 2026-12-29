@@ -152,6 +152,41 @@ export interface ProviderTestResult {
   message: string;
 }
 
+export interface PrivacySettings {
+  redact_categorical_values: boolean;
+  max_column_name_length: number;
+  max_categorical_value_length: number;
+}
+
+export interface OutboundPayloadMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+}
+
+export interface OutboundPayloadGuarantees {
+  includes_raw_rows: boolean;
+  includes_source_path: boolean;
+  includes_sample_values: boolean;
+  dataset_metadata_format: string;
+  system_prompt_contains_dataset_content: boolean;
+  categorical_values_redacted: boolean;
+}
+
+export interface OutboundPayloadPreview {
+  provider: string;
+  model: string;
+  is_remote_provider: boolean;
+  dataset_loaded: boolean;
+  messages: OutboundPayloadMessage[];
+  tools: Record<string, unknown>[];
+  tool_names: string[];
+  tool_count: number;
+  token_estimate: number;
+  privacy_config: PrivacySettings;
+  guarantees: OutboundPayloadGuarantees;
+  excluded_fields: string[];
+}
+
 export interface SessionSummary {
   session_id: string;
   is_active: boolean;

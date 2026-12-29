@@ -72,10 +72,10 @@ class StatEngine:
                         col_result[f"p{int(p)}"] = round(float(np.percentile(arr, p)), 6)
             else:
                 col_result["n_unique"] = series.n_unique()
-                top = series.value_counts(sort=True).head(5)
+                top = series.rename("value").value_counts(sort=True).head(5)
                 col_result["top_values"] = [
-                    {"value": str(r[col_name]), "count": r["count"]}
-                    for r in top.iter_rows(named=True)
+                    {"value": str(value), "count": count}
+                    for value, count in top.iter_rows()
                 ]
 
             result[col_name] = col_result
@@ -113,14 +113,13 @@ class StatEngine:
         vc = (
             df[column]
             .drop_nulls()
+            .rename("value")
             .value_counts(sort=True)
             .head(top_n)
         )
 
         rows = []
-        for row in vc.iter_rows(named=True):
-            value = next(v for k, v in row.items() if k != "count")
-            count = row["count"]
+        for value, count in vc.iter_rows():
             rows.append({
                 "value": str(value),
                 "count": count,
@@ -289,32 +288,33 @@ class StatEngine:
         top_a, top_b:
             Limit each axis to its most frequent values.
         """
-        sub = df.select([col_a, col_b]).drop_nulls()
+        # Keep either input name from colliding with the aggregation's count.
+        sub = df.select(pl.col(col_a).alias("row_val"), pl.col(col_b).alias("col_val")).drop_nulls()
         if sub.is_empty():
             return {"error": "No non-null rows found for the specified columns."}
 
         # Identify top values for each column
         top_vals_a = (
-            sub[col_a].value_counts(sort=True).head(top_a)[col_a].to_list()
+            sub["row_val"].value_counts(sort=True).head(top_a)["row_val"].to_list()
         )
         top_vals_b = (
-            sub[col_b].value_counts(sort=True).head(top_b)[col_b].to_list()
+            sub["col_val"].value_counts(sort=True).head(top_b)["col_val"].to_list()
         )
 
         sub_filtered = sub.filter(
-            pl.col(col_a).is_in(top_vals_a) & pl.col(col_b).is_in(top_vals_b)
+            pl.col("row_val").is_in(top_vals_a) & pl.col("col_val").is_in(top_vals_b)
         )
 
         crosstab = (
             sub_filtered
-            .group_by([col_a, col_b])
+            .group_by(["row_val", "col_val"])
             .agg(pl.len().alias("count"))
-            .sort([col_a, col_b])
+            .sort(["row_val", "col_val"])
         )
 
         rows = [
-            {"row_val": str(r[col_a]), "col_val": str(r[col_b]), "count": r["count"]}
-            for r in crosstab.iter_rows(named=True)
+            {"row_val": str(a), "col_val": str(b), "count": count}
+            for a, b, count in crosstab.iter_rows()
         ]
 
         return {

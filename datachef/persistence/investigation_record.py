@@ -96,6 +96,7 @@ class InvestigationRecord:
         """Convert a Finding to a safe, serializable record dict."""
         return {
             "record_id": str(uuid.uuid4()),
+            "finding_id": finding.finding_id,
             "session_id": finding.session_id,
             "dataset_fingerprint": finding.dataset_fingerprint,
             "trigger": finding.trigger,

@@ -160,9 +160,9 @@ class FindingComposer:
             state=state,
             question=question,
             trigger=trigger,
-            final_response_content=(
-                f"Investigation could not be completed due to an error: {error_message}"
-            ),
+            # Only the error field may carry diagnostic text. The prose parser
+            # feeds both public finding metadata and future conversation turns.
+            final_response_content="Investigation failed.",
             model_id=model_id,
             provider=provider,
             temperature=temperature,

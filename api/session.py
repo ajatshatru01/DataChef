@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 import polars as pl
 import requests
-from fastapi import HTTPException, Request, Response
+from fastapi import Cookie, Header, HTTPException, Response
 
+from api.schemas import Error, Job, JobStatus, SessionInfo
 from datachef import config
 from datachef.agent.investigation_agent import InvestigationAgent
 from datachef.agent.prompt_builder import PromptBuilder
@@ -30,12 +31,48 @@ class Run:
     def __init__(self, run_id: UUID, state: InvestigationState) -> None:
         self.id = run_id
         self.cancelled = threading.Event()
+        self.events: list[tuple[str, Any]] = []
+        self.status: JobStatus = "running"
+        self.error: Error | None = None
+        self._event_lock = threading.Lock()
         # Agents append to these lists. Publish only completed, accepted results.
         self.state = InvestigationState(
             session_id=state.session_id,
             dataset_profile=state.dataset_profile,
             conversation_history=list(state.conversation_history),
         )
+
+    def snapshot(self) -> Job:
+        with self._event_lock:
+            return Job(
+                job_id=self.id,
+                session_id=self.state.session_id,
+                status=self.status,
+                event_count=len(self.events),
+                error=self.error,
+            )
+
+    def emit(self, name: str, data: Any) -> None:
+        with self._event_lock:
+            self.check()
+            self.events.append((name, data))
+
+    def read(self, offset: int):
+        with self._event_lock:
+            return self.events[offset:], self.status != "running"
+
+    def finish(self, error: Error | None = None, *, cancelled=False) -> None:
+        with self._event_lock:
+            if self.status != "running":
+                return
+            if cancelled:
+                self.cancelled.set()
+                error = Error(code="cancelled", detail="Run stopped.")
+            self.error = error
+            self.status = "cancelled" if cancelled else "failed" if error else "completed"
+            if error:
+                self.events.append(("error", {"code": error.code, "message": error.detail}))
+            self.events.append(("done", {"ok": error is None}))
 
     def check(self) -> None:
         if self.cancelled.is_set():
@@ -52,6 +89,8 @@ class AppSession:
         self.profiler = DatasetProfiler()
         self.record_store = InvestigationRecord(config.INVESTIGATION_DIR / str(browser_id))
         self.active_run: Run | None = None
+        self.dataset_id: UUID | None = None
+        self.jobs: dict[UUID, Run] = {}
         self.last_used = time.monotonic()
         self.tool_registry = ToolRegistry()
 
@@ -61,20 +100,46 @@ class AppSession:
         self.hf_api_key: str = config.HF_API_KEY
         self.hf_model_id: str = config.HF_MODEL_ID
 
-    def begin(self, run_id: UUID) -> Run:
+    def begin(self, run_id: UUID, session_id: str | None = None) -> Run:
         with self._lock:
+            if session_id is not None and session_id != self.state.session_id:
+                raise HTTPException(404, "Active session not found.")
             if self.active_run:
                 raise RuntimeError("An investigation is already running.")
             if self.state.dataset_profile is None:
                 raise ValueError("Load a dataset first.")
             self.active_run = Run(run_id, self.state)
+            if session_id is not None:
+                if len(self.jobs) >= 8:
+                    del self.jobs[next(iter(self.jobs))]
+                self.jobs[run_id] = self.active_run
             return self.active_run
+
+    def job(self, job_id: UUID) -> Run:
+        with self._lock:
+            if job_id not in self.jobs:
+                raise HTTPException(404, "Job not found.")
+            return self.jobs[job_id]
+
+    def cancel_job(self, job_id: UUID) -> Job:
+        with self._lock:
+            run = self.job(job_id)
+            if self.active_run is run:
+                self.cancel()
+            return run.snapshot()
 
     def cancel(self, run_id: UUID | None = None) -> None:
         with self._lock:
             if self.active_run and (run_id is None or run_id == self.active_run.id):
-                self.active_run.cancelled.set()
+                self.active_run.finish(cancelled=True)
                 self.active_run = None
+
+    def complete(self, run: Run, error: Error | None) -> None:
+        with self._lock:
+            if self.active_run is run:
+                run.finish(error)
+                self.active_run = None
+                self.last_used = time.monotonic()
 
     def release(self, run: Run) -> None:
         """A disconnected worker may finish after a new run has started."""
@@ -88,32 +153,93 @@ class AppSession:
                 raise RunCancelled
             self.record_store.save(finding)
             self.state.findings.append(finding)
+            run.emit("finding", finding.model_dump(mode="json"))
             self.state.conversation_history = list(run.state.conversation_history)
+
+    def _prepare_replacement(self) -> None:
+        """Called under the workspace lock. Independent jobs require explicit cancellation."""
+        run = self.active_run
+        if run and self.jobs.get(run.id) is run:
+            raise HTTPException(409, "Cancel the running job before changing the workspace.")
+        self.cancel()
 
     def reset(self) -> str:
         with self._lock:
-            self.cancel()
+            self._prepare_replacement()
+            self.dataset_id = None
             self.state = InvestigationState()
             self.dataset_store = DatasetStore()
             self.tool_registry = ToolRegistry()
             return self.state.session_id
 
-    def dataset(self) -> tuple[pl.DataFrame, DatasetProfile]:
+    def dataset(self, dataset_id: UUID | None = None) -> tuple[pl.DataFrame, DatasetProfile]:
         """Read the matching table and profile together, including during replacement."""
         with self._lock:
             profile = self.state.dataset_profile
-            if profile is None:
+            if profile is None or (dataset_id is not None and dataset_id != self.dataset_id):
                 raise HTTPException(404, "No dataset loaded.")
             return self.dataset_store.get_frame(), profile
 
-    def set_dataframe(self, df: pl.DataFrame, source_path: str) -> tuple[DatasetProfile, str]:
+    def health(self):
+        with self._lock:
+            return {
+                "status": "ok",
+                "version": "1.0.0",
+                "session_id": self.state.session_id,
+                "dataset_loaded": self.dataset_id is not None,
+            }
+
+    def models(self):
+        _, local, _ = self.list_ollama_models()
+        with self._lock:
+            return {
+                "provider": self.provider,
+                "model": self.active_model(),
+                "providers": ["ollama", "huggingface"],
+                "local_models": local,
+                "hf_model_id": self.hf_model_id,
+            }
+
+    def profile(self, dataset_id: UUID):
+        with self._lock:
+            _, profile = self.dataset(dataset_id)
+            return {
+                "dataset_id": dataset_id,
+                "profile": profile,
+                "session_id": self.state.session_id,
+            }
+
+    def active_info(self, session_id: str) -> SessionInfo | None:
+        with self._lock:
+            if session_id != self.state.session_id:
+                return None
+            run = self.active_run
+            return SessionInfo(
+                session_id=session_id,
+                is_active=True,
+                dataset_id=self.dataset_id,
+                n_findings=len(self.state.findings),
+                active_job_id=run.id if run and self.jobs.get(run.id) is run else None,
+            )
+
+    def fresh_session(self, dataset_id: UUID) -> SessionInfo:
+        with self._lock:
+            _, profile = self.dataset(dataset_id)
+            self._prepare_replacement()
+            self.state = InvestigationState(dataset_profile=profile)
+            info = self.active_info(self.state.session_id)
+            assert info is not None
+            return info
+
+    def set_dataframe(self, df: pl.DataFrame, source_path: str) -> tuple[DatasetProfile, str, UUID]:
         profile = self.profiler.profile(df, source_path=source_path)
         with self._lock:
-            self.cancel()
+            self._prepare_replacement()
             self.state = InvestigationState(dataset_profile=profile)
             self.dataset_store = DatasetStore()
+            self.dataset_id = uuid4()
             self.dataset_store.load_dataframe(df, source_path=source_path)
-            return profile, self.state.session_id
+            return profile, self.state.session_id, self.dataset_id
 
     def active_model(self) -> str:
         if self.provider == "ollama":
@@ -133,8 +259,8 @@ class AppSession:
             data = resp.json()
             models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
             return True, models, None
-        except Exception as exc:
-            return False, [], f"Cannot reach Ollama at {target_host}: {exc}"
+        except Exception:
+            return False, [], "Cannot reach Ollama. Check the provider settings."
 
     def provider_status(self) -> dict[str, Any]:
         with self._lock:
@@ -308,22 +434,32 @@ _sessions_lock = threading.Lock()
 _IDLE_SECONDS = 4 * 60 * 60
 
 
-def get_session(request: Request, response: Response) -> AppSession:
+def get_session(
+    response: Response,
+    browser: Annotated[
+        UUID | None,
+        Header(
+            alias="X-DataChef-Browser",
+            description="Stable workspace owner ID. Defaults to the datachef cookie.",
+        ),
+    ] = None,
+    tab: Annotated[
+        UUID | None,
+        Header(
+            alias="X-DataChef-Tab", description="Optional separate workspace within this browser."
+        ),
+    ] = None,
+    datachef: Annotated[UUID | None, Cookie()] = None,
+) -> AppSession:
     """Group archives by browser, with a separate live workspace per tab.
 
     Non-React clients can use the default cookie-backed workspace.
     """
-    browser = request.headers.get("X-DataChef-Browser") or request.cookies.get("datachef")
-    tab = request.headers.get("X-DataChef-Tab")
-    try:
-        browser_id = UUID(browser) if browser else uuid4()
-        tab_id = UUID(tab) if tab else None
-    except ValueError as exc:
-        raise HTTPException(400, "Invalid workspace identifier.") from exc
-    if not browser:
+    browser_id = browser or datachef or uuid4()
+    if not browser and not datachef:
         response.set_cookie("datachef", str(browser_id), httponly=True, samesite="strict")
 
-    key = (browser_id, tab_id)
+    key = (browser_id, tab)
     now = time.monotonic()
     with _sessions_lock:
         for stale_key, item in list(_sessions.items()):
@@ -334,3 +470,10 @@ def get_session(request: Request, response: Response) -> AppSession:
         session = _sessions[key]
         session.last_used = now
         return session
+
+
+def shutdown_workspaces() -> None:
+    with _sessions_lock:
+        for workspace in _sessions.values():
+            workspace.cancel()
+        _sessions.clear()

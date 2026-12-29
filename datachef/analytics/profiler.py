@@ -210,14 +210,12 @@ class DatasetProfiler:
         n_rows = len(series)
         vc = (
             series.drop_nulls()
+            .rename("value")
             .value_counts(sort=True)
             .head(_MAX_TOP_VALUES)
         )
         top_values: list[dict] = []
-        for row in vc.iter_rows(named=True):
-            # polars value_counts returns {"<col_name>": value, "count": n}
-            value = next(v for k, v in row.items() if k != "count")
-            count = row["count"]
+        for value, count in vc.iter_rows():
             top_values.append(
                 {
                     "value": str(value),

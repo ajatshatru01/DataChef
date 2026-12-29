@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
-from api.common import DiscoveryRunRequest, InvestigateRequest, _sse, provider_failure
+from api.common import DiscoveryRunRequest, InvestigateRequest, _sse, provider_failure_fields
 from api.schemas import Error
 from api.session import AppSession, Run, RunCancelled
 from datachef.context.models import CandidateFinding, Finding
@@ -43,12 +43,7 @@ def start(
 
     def on_finding(finding: Finding) -> None:
         if finding.error:
-            finding = finding.model_copy(
-                update={
-                    "error": provider_failure(finding.error),
-                    "conclusion": "Investigation failed.",
-                }
-            )
+            finding = finding.model_copy(update=provider_failure_fields(finding.error))
         session.publish(run, finding)
         if finding.error:
             raise FailedFinding(finding.error)

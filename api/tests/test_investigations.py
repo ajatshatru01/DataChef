@@ -192,6 +192,7 @@ def test_late_completion_is_discarded(client, sid, provider, action):
 def test_legacy_archive_stays_readable(client):
     InvestigationRecord().save(Finding(session_id="old", trigger="discovery", question="Legacy"))
     assert client.get("/api/sessions/old").json()["findings"][0]["question"] == "Legacy"
+    assert _normalize_disk_record({"record_id": "old-id"}, 0)["finding_id"] == "old-id"
 
 
 def test_archived_evidence_preserves_rejections_and_filters_legacy_calls():

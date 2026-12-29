@@ -14,6 +14,7 @@ from api import jobs, service
 from api.common import (
     DiscoveryRunRequest,
     InvestigateRequest,
+    PreviewOffset,
     ProviderUpdateRequest,
     Session,
     _json_safe,
@@ -101,7 +102,7 @@ def get_dataset_profile(session: Session) -> dict[str, Any]:
 
 @app.get("/api/dataset/preview")
 def get_dataset_preview(
-    session: Session, offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)
+    session: Session, offset: PreviewOffset = 0, limit: int = Query(25, ge=1, le=100)
 ):
     return service.preview(session, None, offset, limit)
 
@@ -133,6 +134,7 @@ def get_dataset_sparklines(session: Session) -> dict[str, Any]:
                 df[col.name]
                 .drop_nulls()
                 .cast(pl.Utf8)
+                .rename("value")
                 .value_counts()
                 .sort("count", descending=True)
                 .head(6)
@@ -140,7 +142,7 @@ def get_dataset_sparklines(session: Session) -> dict[str, Any]:
             result[col.name] = {
                 "kind": "bars",
                 "values": [int(x) for x in vc["count"].to_list()],
-                "labels": [str(x) for x in vc[col.name].to_list()],
+                "labels": [str(x) for x in vc["value"].to_list()],
             }
         else:
             result[col.name] = {"kind": "none", "values": []}

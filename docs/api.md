@@ -44,6 +44,8 @@ with requests.Session() as client:
   first session. Use `POST /api/v1/sessions` with `{"dataset_id":"<uuid>"}`
   to start over on the same data. A replacement upload invalidates the old
   dataset ID. Only sessions with saved findings remain available as archives.
+- Binary values in Parquet files must be valid UTF-8 for JSON previews.
+  Invalid binary data returns HTTP 400 and leaves the workspace unchanged.
 - Set `DATACHEF_MAX_UPLOAD_BYTES` to change the default 200 MiB file limit.
   The server checks the multipart spool before parsing. This is a file-size
   limit after receipt. Allow temporary disk space for the request and memory

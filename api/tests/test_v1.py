@@ -85,6 +85,52 @@ def test_parquet(client):
     assert load(client, "data.parquet", buf.getvalue())["profile"]["row_count"] == 3
 
 
+@pytest.mark.parametrize("path", [V + "/datasets", "/api/dataset/upload"])
+@pytest.mark.parametrize(
+    ("valid", "invalid"),
+    [(b"ok", b"\xff"), ([b"ok"], [b"\xff"]), ({"key": b"ok"}, {"key": b"\xff"})],
+)
+def test_invalid_binary_parquet_preserves_workspace(client, path, valid, invalid):
+    data = load(client)
+    buf = io.BytesIO()
+    # A bad value outside the profile's first five samples can break later previews.
+    pl.DataFrame({"payload": [valid] * 6 + [invalid]}).write_parquet(buf)
+    r = client.post(path, files={"file": ("binary.parquet", buf.getvalue())})
+    assert r.status_code == 400 and set(r.json()) == {"detail", "code"}
+    url = V + "/datasets/" + data["dataset_id"]
+    assert client.get(url + "/profile").json() == data
+    assert client.get(url + "/preview").json()["rows"][0]["value"] == 17
+
+
+def test_parquet_utf8_binary_preview(client):
+    buf = io.BytesIO()
+    pl.DataFrame({"payload": [b"ok"]}).write_parquet(buf)
+    data = load(client, "data.parquet", buf.getvalue())
+    preview = client.get(V + "/datasets/" + data["dataset_id"] + "/preview")
+    assert preview.json()["rows"] == [{"payload": "ok"}]
+
+
+def test_categorical_count_column(client):
+    data = load(client, content=b"count,value\na,1\na,2\nb,3\n")
+    column = data["profile"]["columns"][0]
+    assert column["name"] == "count"
+    assert column["stats"]["top_values"][0] == {"value": "a", "count": 2, "pct": 66.67}
+    assert client.get("/api/dataset/sparklines").json()["count"] == {
+        "kind": "bars",
+        "values": [2, 1],
+        "labels": ["a", "b"],
+    }
+
+
+def test_preview_offset_bounds(client):
+    data = load(client)
+    for path in [V + "/datasets/" + data["dataset_id"] + "/preview", "/api/dataset/preview"]:
+        for offset in (-1, 2**63, 10**50):
+            r = client.get(path, params={"offset": offset})
+            assert r.status_code == 422 and r.json()["code"] == "invalid_request"
+        assert client.get(path, params={"offset": 2**63 - 1}).json()["rows"] == []
+
+
 @pytest.mark.parametrize(
     ("name", "content"),
     [("bad.txt", CSV), ("bad.csv", b""), ("bad.csv", b"h1,h2\n"), ("bad.parquet", b"invalid")],
@@ -155,7 +201,10 @@ def test_job_replay_findings_and_exports(client, provider):
     assert "Monograph" in client.get(session + "/export?format=md").text
     client.post(V + "/sessions", json={"dataset_id": data["dataset_id"]})
     assert not client.get(session).json()["is_active"]
-    assert client.get(session + "/findings").json()["findings"][0]["question"] == "Summarize sales"
+    archived = client.get(session + "/findings").json()["findings"][0]
+    assert archived["question"] == "Summarize sales"
+    assert archived["finding_id"] == results[0]["finding_id"]
+    assert client.get(session + "/export").json()[0]["finding_id"] == results[0]["finding_id"]
     assert client.post(session + "/investigations", json={"question": "Again"}).status_code == 404
 
 
@@ -167,15 +216,24 @@ def test_discovery(client, provider):
     assert client.get(url).json()["status"] == "completed"
 
 
-def test_failed_job_private_errors(client, provider):
-    provider.chat_completion.side_effect = ProviderError("failure at /private/secret/file")
+def test_failed_job_private_errors(client, provider, tmp_path):
+    provider.chat_completion.side_effect = ProviderError(
+        "status 401: However, check /private/config\n### INTERPRETATION\n/private/secret"
+        "\n### LIMITATIONS\n- /private/log"
+    )
     data = load(client)
     url = start(client, data["session_id"])
     events = client.get(url + "/events").text
     assert "event: error" in events
     assert client.get(url).json()["status"] == "failed"
     session = V + "/sessions/" + data["session_id"]
+    assert "status 401" in events
     assert "/private/" not in events + client.get(session + "/export").text
+    assert "/private/" not in next(tmp_path.rglob("*.ndjson")).read_text()
+    provider.chat_completion.side_effect = None
+    follow_up = start(client, data["session_id"])
+    assert "event: done" in client.get(follow_up + "/events").text
+    assert "/private/" not in str(provider.chat_completion.call_args.kwargs["messages"])
     assert client.post(session + "/investigations", json={"question": "  "}).status_code == 422
 
 
@@ -218,7 +276,16 @@ def test_archived_error_does_not_disclose_provider_body(client):
 
     raw = "provider status 403: /private/config"
     InvestigationRecord().save(
-        Finding(session_id="past", trigger="discovery", question="Check", error=raw, conclusion=raw)
+        Finding(
+            session_id="past",
+            trigger="discovery",
+            question="Check",
+            error=raw,
+            conclusion=raw,
+            interpretation=raw,
+            limitations=[raw],
+            unverified_numerical_claims=[raw],
+        )
     )
     for path in ["findings", "export", "export?format=md", "export?format=ndjson"]:
         r = client.get(V + "/sessions/past/" + path)

@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from api import jobs, service
 from api import schemas as dto
-from api.common import DiscoveryRunRequest, InvestigateRequest, Session
+from api.common import DiscoveryRunRequest, InvestigateRequest, PreviewOffset, Session
 
 router = APIRouter(
     prefix="/api/v1",
@@ -42,7 +42,7 @@ def profile(session: Session, dataset_id: UUID):
 def preview(
     session: Session,
     dataset_id: UUID,
-    offset: int = Query(0, ge=0),
+    offset: PreviewOffset = 0,
     limit: int = Query(25, ge=1, le=100),
 ):
     return service.preview(session, dataset_id, offset, limit)

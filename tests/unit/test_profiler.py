@@ -66,3 +66,15 @@ def test_profiler_correlation_matrix():
     assert profile.correlation_matrix is not None
     assert pytest.approx(profile.correlation_matrix["a"]["b"], 0.01) == 1.0
     assert pytest.approx(profile.correlation_matrix["a"]["c"], 0.01) == -1.0
+
+
+@pytest.mark.parametrize("columns", [("count", "value"), ("value", "count")])
+def test_count_column_in_statistics(columns):
+    from datachef.analytics.stat_engine import StatEngine
+
+    df = pl.DataFrame({"count": ["a", "a", "b"], "value": ["x", "x", "y"]})
+    stats = StatEngine()
+    assert stats.describe(df, ["count"])["count"]["top_values"][0] == {"value": "a", "count": 2}
+    assert stats.value_counts(df, "count")["values"][0]["count"] == 2
+    assert stats.cross_tab(df, *columns)["cells"][0]["count"] == 2
+    assert df.columns == ["count", "value"]

@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import HTTPException, UploadFile
 from fastapi.responses import Response
 
-from api.common import _json_safe, provider_failure
+from api.common import _json_safe, provider_failure_fields
 from api.schemas import Findings
 from api.session import AppSession
 from api.uploads import parse_upload
@@ -51,14 +51,14 @@ def _normalize_disk_record(rec: dict[str, Any], index: int) -> dict[str, Any]:
         ]
 
     return {
-        "finding_id": rec.get("record_id") or f"disk-{rec.get('session_id', 's')}-{index}",
+        "finding_id": rec.get("finding_id")
+        or rec.get("record_id")
+        or f"disk-{rec.get('session_id', 's')}-{index}",
         "session_id": rec.get("session_id", ""),
         "dataset_fingerprint": rec.get("dataset_fingerprint", ""),
         "trigger": rec.get("trigger", "conversational"),
         "question": rec.get("question", "Untitled Investigation"),
-        "conclusion": "Investigation failed."
-        if failure
-        else nested.get("conclusion") or rec.get("conclusion", ""),
+        "conclusion": nested.get("conclusion") or rec.get("conclusion", ""),
         "evidence": evidence,
         "tool_call_log": tool_calls,
         "interpretation": nested.get("interpretation") or rec.get("interpretation", ""),
@@ -75,7 +75,7 @@ def _normalize_disk_record(rec: dict[str, Any], index: int) -> dict[str, Any]:
         "provider": model_cfg.get("provider", ""),
         "temperature": model_cfg.get("temperature", 0.2),
         "created_at": rec.get("created_at") or datetime.now(timezone.utc).isoformat(),
-        "error": provider_failure(failure) if failure else None,
+        **(provider_failure_fields(failure) if failure else {"error": None}),
     }
 
 

@@ -7,12 +7,14 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import Depends
+from fastapi import Depends, Query
 from pydantic import BaseModel, Field
 
 from api.session import AppSession, get_session
 
 Session = Annotated[AppSession, Depends(get_session)]
+# Polars slice offsets are signed 64-bit integers.
+PreviewOffset = Annotated[int, Query(ge=0, le=2**63 - 1)]
 
 
 def _json_safe(value: Any) -> Any:
@@ -58,8 +60,16 @@ class DiscoveryRunRequest(RunRequest):
     max_candidates: int | None = Field(default=None, ge=1)
 
 
-def provider_failure(message: str) -> str:
+def provider_failure_fields(message: str) -> dict[str, Any]:
     """Allowlist HTTP status, never return arbitrary provider bodies or local paths."""
     match = re.search(r"\bstatus ([45]\d{2})\b", message)
     suffix = f" (status {match[1]})" if match else ""
-    return f"Inference failed{suffix}. Check the provider settings."
+    # Older records could include exception text in any field derived from prose.
+    return {
+        "error": f"Inference failed{suffix}. Check the provider settings.",
+        "conclusion": "Investigation failed.",
+        "interpretation": "",
+        "limitations": [],
+        "numerical_claims": [],
+        "unverified_numerical_claims": [],
+    }

@@ -97,7 +97,7 @@ export function IngestionPage() {
     e.preventDefault();
     setDragging(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) handleFile(file);
+    if (file && !loadingLabel) handleFile(file);
   };
 
   const filteredColumns = useMemo(() => {
@@ -648,7 +648,8 @@ export function IngestionPage() {
       {/* Tab 2: Row Preview (paginated 25 rows/page) */}
       {activeTab === "preview" && (
         <div className="space-y-3">
-          <div className="rounded-[3px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-auto max-h-[540px]">
+          <div role="region" aria-label="Dataset preview" tabIndex={0}
+            className="rounded-[3px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-auto max-h-[540px]">
             {!preview ? (
               <div className="p-8 text-center text-[13px] text-[var(--ink-muted)]">
                 {previewFailed ? "Could not load preview." : "Loading preview rows…"}

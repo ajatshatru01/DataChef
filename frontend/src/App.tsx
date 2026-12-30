@@ -1,9 +1,9 @@
 import { BrowserRouter, Navigate } from "react-router";
-import { QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { useNavigation, routes } from "./hooks/navigation";
-import { createQueryClient, useRestoreWorkspace } from "./hooks/queries";
+import { createQueryClient, useResetWorkspace, useRestoreWorkspace } from "./hooks/queries";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { FloatingDock } from "./components/layout/FloatingDock";
 import { EvidenceDrawer } from "./components/finding/EvidenceDrawer";
@@ -14,7 +14,7 @@ import { IngestionPage } from "./pages/IngestionPage";
 import { InvestigatePage } from "./pages/InvestigatePage";
 import { DiscoveryPage } from "./pages/DiscoveryPage";
 import { AuditPage } from "./pages/AuditPage";
-import { fetchProviderStatus, resetServerSession } from "./lib/api";
+import { fetchProviderStatus } from "./lib/api";
 import { useAppStore } from "./store/useAppStore";
 
 export default function App() {
@@ -30,21 +30,19 @@ export default function App() {
 
 function Workspace() {
   const { route, setRoute } = useNavigation();
-  const { profile, clearDataset, setProviderStatus, pushToast } = useAppStore();
-  const cache = useQueryClient();
+  const { profile, sessionId, setProviderStatus, pushToast } = useAppStore();
   const restore = useRestoreWorkspace();
-  const provider = useQuery({ queryKey: ["provider"], queryFn: fetchProviderStatus });
+  const provider = useQuery({
+    queryKey: ["provider"], queryFn: fetchProviderStatus, enabled: restore.isSuccess,
+  });
   useEffect(() => {
     if (provider.data) setProviderStatus(provider.data);
   }, [provider.data, setProviderStatus]);
 
-  const reset = useMutation({ mutationFn: resetServerSession });
+  const reset = useResetWorkspace();
   const handleReset = async () => {
     try {
-      const res = await reset.mutateAsync();
-      cache.removeQueries({ queryKey: ["dataset"] });
-      void cache.invalidateQueries({ queryKey: ["sessions"] });
-      clearDataset(res.session_id);
+      await reset.mutateAsync();
       setRoute("ingestion");
       pushToast("Session reset.", "info");
     } catch (err) {
@@ -67,7 +65,7 @@ function Workspace() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen relative">
-        <FloatingDock onReset={handleReset} />
+        <FloatingDock onReset={handleReset} resetting={reset.isPending} providerFailed={provider.isError} />
 
         <main className="pt-16">
           <AnimatePresence mode="wait">
@@ -78,10 +76,10 @@ function Workspace() {
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             >
-              {route === "ingestion" && <IngestionPage />}
-              {route === "investigate" && <InvestigatePage />}
-              {route === "discovery" && <DiscoveryPage />}
-              {route === "audit" && <AuditPage />}
+              {route === "ingestion" && <IngestionPage key={sessionId} />}
+              {route === "investigate" && <InvestigatePage key={sessionId} />}
+              {route === "discovery" && <DiscoveryPage key={sessionId} />}
+              {route === "audit" && <AuditPage key={sessionId} />}
             </motion.div>
           </AnimatePresence>
         </main>

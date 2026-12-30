@@ -1,4 +1,4 @@
-import { useDatasetQuery } from "../hooks/queries";
+import { useDatasetQuery, useWorkspaceChanging } from "../hooks/queries";
 import { useMemo, useState } from "react";
 import {
   ChartBar,
@@ -62,7 +62,7 @@ export function DiscoveryPage() {
   } = useAppStore();
 
   const [checkFilter, setCheckFilter] = useState("all");
-
+  const changing = useWorkspaceChanging();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const findings = mockMode ? previewFindings : liveFindings;
   const { data, isLoading: loadingCandidates, isError } = useDatasetQuery(["candidates"], fetchDiscoveryCandidates);
@@ -101,7 +101,7 @@ export function DiscoveryPage() {
   const providerDisconnected = Boolean(!mockMode && providerStatus && !providerStatus.connected);
 
   const runDiscovery = async (indices: number[] | null) => {
-    if (activeRun.running || providerDisconnected || !limit) return;
+    if (changing || activeRun.running || providerDisconnected || !limit) return;
     const controller = startRun(indices ? `Discovery (${indices.length} selected)` : "Autonomous discovery");
 
     try {
@@ -168,7 +168,7 @@ export function DiscoveryPage() {
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={!limit || !candidates.length || providerDisconnected}
+                disabled={changing || !limit || !candidates.length || providerDisconnected}
                 title={providerDisconnected ? "Model unreachable — enable Preview Mode or configure a provider to run deep-dives" : undefined}
                 onClick={() => runDiscovery(null)}
               >
@@ -177,7 +177,7 @@ export function DiscoveryPage() {
               <Button
                 variant="ochre"
                 size="sm"
-                disabled={selected.size === 0 || selected.size > limit || providerDisconnected}
+                disabled={changing || selected.size === 0 || selected.size > limit || providerDisconnected}
                 title={providerDisconnected ? "Model unreachable — enable Preview Mode or configure a provider to run deep-dives" : undefined}
                 onClick={() => runDiscovery(Array.from(selected))}
               >

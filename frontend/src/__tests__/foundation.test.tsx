@@ -4,11 +4,13 @@ import axe from "axe-core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../App";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
-import { createQueryClient, useReplaceDataset } from "../hooks/queries";
+import { createQueryClient, useReplaceDataset, useResetWorkspace } from "../hooks/queries";
 import { fetchProviderStatus, uploadDatasetFile } from "../lib/api";
+import { createMockConversationalFinding } from "../lib/mockData";
 import { useAppStore } from "../store/useAppStore";
 
-vi.mock("../components/layout/MagnifierIcon3D", () => ({ MagnifierIcon3D: () => null }));
+const icon = vi.hoisted(() => vi.fn(() => null));
+vi.mock("../components/layout/MagnifierIcon3D", () => ({ MagnifierIcon3D: icon }));
 
 const request = vi.fn<typeof fetch>();
 const profile = {
@@ -35,6 +37,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  icon.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   request.mockReset();
@@ -74,6 +77,7 @@ it("navigates to audit and responds to browser history", async () => {
 
 it("opens the upload picker from the keyboard and passes basic axe checks", async () => {
   const { container } = render(<App />);
+  await screen.findByRole("button", { name: /Ollama/ });
   const upload = await screen.findByRole("button", { name: /browse disk/ });
   const open = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
   fireEvent.keyDown(upload, { key: " " });
@@ -151,4 +155,96 @@ it("hides server diagnostics and reports network failures", async () => {
   await expect(fetchProviderStatus()).rejects.toThrow("could not complete");
   request.mockRejectedValueOnce(new TypeError("fetch failed"));
   await expect(fetchProviderStatus()).rejects.toThrow("Cannot reach DataChef");
+});
+
+it("recovers provider status after retrying an offline startup", async () => {
+  const online = request.getMockImplementation()!;
+  request.mockImplementation(async () => Response.json({}, { status: 503 }));
+  render(<App />);
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  request.mockImplementation(online);
+  fireEvent.click(retry);
+  expect(await screen.findByRole("button", { name: /Ollama · example/ })).toBeVisible();
+});
+
+it("keeps the workspace usable when the optional 3D icon fails", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  icon.mockImplementation(() => { throw new Error("WebGL unavailable"); });
+  render(<App />);
+  await waitFor(() => expect(icon).toHaveBeenCalled());
+  expect(screen.getByRole("button", { name: "DataChef" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Past Sessions" }));
+  expect(location.pathname).toBe("/audit");
+});
+
+it("queues a reset behind a delayed dataset response and clears the workspace last", async () => {
+  const client = createQueryClient();
+  useAppStore.getState().setDataset(profile, "original");
+  let release!: (value: Response) => void;
+  const delayed = new Promise<Response>(resolve => { release = resolve; });
+  request.mockReturnValueOnce(delayed).mockResolvedValueOnce(Response.json({ session_id: "reset" }));
+  const { result } = renderHook(() => ({ load: useReplaceDataset(), reset: useResetWorkspace() }), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  act(() => result.current.load.mutate("titanic"));
+  await waitFor(() => expect(request).toHaveBeenCalledOnce());
+  act(() => result.current.reset.mutate());
+  await waitFor(() => expect(result.current.reset.isPaused).toBe(true));
+  expect(request).toHaveBeenCalledOnce();
+  release(Response.json({ profile, session_id: "replaced" }));
+  await waitFor(() => expect(result.current.reset.isSuccess).toBe(true));
+  expect(useAppStore.getState()).toMatchObject({ sessionId: "reset", profile: null });
+});
+
+it("clears selected candidate indices when the session changes on Discovery", async () => {
+  window.history.replaceState(null, "", "/discovery");
+  useAppStore.getState().setDataset(profile, "original");
+  const fallback = request.getMockImplementation()!;
+  request.mockImplementation(async input => {
+    if (!(input as Request).url.endsWith("/candidates")) return fallback(input);
+    return Response.json({ max_candidates: 1, candidates: [{
+      description: useAppStore.getState().sessionId, index: 0, check_type: "correlation",
+      heuristic_score: 0.8, involved_columns: [], suggested_tools: [],
+    }] });
+  });
+  render(<App />);
+  fireEvent.keyDown(await screen.findByRole("checkbox", { name: /original/ }), { key: " " });
+  expect(screen.getByRole("checkbox")).toHaveAttribute("aria-checked", "true");
+  act(() => useAppStore.getState().setDataset(profile, "replacement"));
+  expect(await screen.findByRole("checkbox", { name: /replacement/ })).toHaveAttribute("aria-checked", "false");
+  expect(screen.getByRole("button", { name: /Run Selected/ })).toBeDisabled();
+});
+
+it("keeps active audit findings visible when fetching session history fails", async () => {
+  window.history.replaceState(null, "", "/audit");
+  const finding = createMockConversationalFinding("Active question", "active");
+  useAppStore.getState().setDataset(profile, "active", [finding]);
+  const fallback = request.getMockImplementation()!;
+  request.mockImplementation(async input => (input as Request).url.endsWith("/sessions")
+    ? Response.json({}, { status: 503 }) : fallback(input));
+  render(<App />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the session list");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Active question" })).toBeVisible());
+  request.mockImplementation(fallback);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it("makes preview rows, evidence and raw records keyboard scrollable", async () => {
+  useAppStore.getState().setDataset(profile, "active");
+  const fallback = request.getMockImplementation()!;
+  request.mockImplementation(async input => {
+    const path = new URL((input as Request).url).pathname;
+    if (path.endsWith("/sparklines")) return Response.json({});
+    if (path.endsWith("/preview")) return Response.json({ columns: [], rows: [], offset: 0, total_rows: 2 });
+    return fallback(input);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /Row Preview/ }));
+  expect(screen.getByRole("region", { name: "Dataset preview" }).tabIndex).toBe(0);
+  const finding = createMockConversationalFinding("Active question", "active");
+  act(() => useAppStore.getState().openEvidenceDrawer(finding));
+  expect(screen.getByRole("region", { name: /Result from/ }).tabIndex).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "Raw Record" }));
+  expect(screen.getByRole("region", { name: "Finding JSON" }).tabIndex).toBe(0);
 });

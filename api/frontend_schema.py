@@ -136,6 +136,7 @@ def frontend_schema() -> dict[str, Any]:
                 route.endpoint,
                 methods=sorted(route.methods),
                 response_model=RESPONSES.get(route.endpoint, route.response_model),
+                responses={422: {"model": schemas.Error}},
             )
     return app.openapi()
 

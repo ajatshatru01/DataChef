@@ -101,8 +101,8 @@
   --accent-steel-tint: var(--sec-ingestion-tint);
   --on-accent: #0d0e10;
 
-  --verify-emerald: #34b37e;
-  --verify-emerald-tint: rgba(52, 179, 126, 0.14);
+  --verify-emerald: #43c68d;
+  --verify-emerald-tint: rgba(67, 198, 141, 0.14);
   --warn-amber: #e59a38;
   --warn-amber-tint: rgba(229, 154, 56, 0.14);
   --error-rose: #eb5e78;

@@ -31,7 +31,11 @@ const NAV_ITEMS: NavItem[] = [
   { id: "audit", label: "Audit", colorVar: "var(--sec-audit)", tintVar: "var(--sec-audit-tint)", icon: Notebook },
 ];
 
-export function FloatingDock({ onReset }: { onReset: () => void }) {
+export function FloatingDock({ onReset, resetting, providerFailed }: {
+  onReset: () => void;
+  resetting: boolean;
+  providerFailed: boolean;
+}) {
   const { route, setRoute } = useNavigation();
   const {
     setAuditPreferPast,
@@ -57,7 +61,7 @@ export function FloatingDock({ onReset }: { onReset: () => void }) {
       ? providerStatus.provider === "ollama"
         ? `Ollama · ${providerStatus.model.split("/").pop() || "—"}`
         : `HF · ${providerStatus.model.split("/").pop() || "—"}`
-      : "Checking…";
+      : providerFailed ? "Status unavailable" : "Checking…";
 
   return (
     <header className="no-print fixed top-0 left-0 right-0 z-40 h-16 px-4 md:px-6 flex items-center justify-between pointer-events-none">
@@ -198,6 +202,7 @@ export function FloatingDock({ onReset }: { onReset: () => void }) {
             <button
               type="button"
               onClick={() => setConfirmReset((v) => !v)}
+              disabled={resetting}
               aria-label="Reset session"
               title="Reset current session"
               className="p-1.5 rounded-[3px] border border-[var(--border-hairline)] hover:border-[var(--error-rose)]/50 text-[var(--ink-secondary)] hover:text-[var(--error-rose)] cursor-pointer transition-colors"
@@ -227,7 +232,7 @@ export function FloatingDock({ onReset }: { onReset: () => void }) {
                       setConfirmReset(false);
                       onReset();
                     }}
-                    className="px-2 py-1 text-[11px] font-[family-name:var(--font-mono)] bg-[var(--error-rose)] text-white rounded-[2px] cursor-pointer hover:opacity-90"
+                    className="px-2 py-1 text-[11px] font-[family-name:var(--font-mono)] bg-[var(--error-rose)] text-[var(--on-accent)] rounded-[2px] cursor-pointer hover:opacity-90"
                   >
                     Reset
                   </button>

@@ -154,7 +154,8 @@ export function EvidenceDrawer() {
                             </div>
                           )}
 
-                          <pre className="p-2.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-surface-inset)] font-[family-name:var(--font-mono)] text-[10.5px] leading-relaxed text-[var(--ink-secondary)] overflow-x-auto max-h-56">
+                          <pre tabIndex={0} role="region" aria-label={`Result from ${ev.tool_name}`}
+                            className="p-2.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-surface-inset)] font-[family-name:var(--font-mono)] text-[10.5px] leading-relaxed text-[var(--ink-secondary)] overflow-x-auto max-h-56">
                             {ev.result_summary || JSON.stringify(ev.result_data, null, 2)}
                           </pre>
                         </div>
@@ -231,7 +232,8 @@ export function EvidenceDrawer() {
                       Download
                     </button>
                   </div>
-                  <pre className="p-3 rounded-[3px] border border-[var(--border-hairline)] bg-[var(--bg-surface-inset)] font-[family-name:var(--font-mono)] text-[10.5px] leading-relaxed text-[var(--ink-secondary)] overflow-x-auto">
+                  <pre tabIndex={0} role="region" aria-label="Finding JSON"
+                    className="p-3 rounded-[3px] border border-[var(--border-hairline)] bg-[var(--bg-surface-inset)] font-[family-name:var(--font-mono)] text-[10.5px] leading-relaxed text-[var(--ink-secondary)] overflow-x-auto">
                     {JSON.stringify(finding, null, 2)}
                   </pre>
                 </div>

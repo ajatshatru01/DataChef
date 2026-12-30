@@ -24,11 +24,11 @@ type SortKey = "created_at" | "tool_call_count" | "claims";
 export function AuditPage() {
   const { sessionId, findings: liveFindings, auditPreferPast, pushToast } = useAppStore();
   const [selectedSession, setSelectedSession] = useState("active");
-  const { data: history, isLoading: loadingHistory, isError: historyFailed } = useQuery({
+  const { data: history, isLoading: loadingHistory, isError: historyFailed, refetch: retryHistory } = useQuery({
     queryKey: ["sessions", sessionId, liveFindings.length], queryFn: fetchSessions,
   });
   const sessions = history?.sessions ?? [];
-  const { data: archive, isLoading: loading, isError: archiveFailed } = useQuery({
+  const { data: archive, isLoading: loading, isError: archiveFailed, refetch: retryArchive } = useQuery({
     queryKey: ["archive", selectedSession], enabled: selectedSession !== "active",
     queryFn: () => fetchSessionFindings(selectedSession),
   });
@@ -200,13 +200,23 @@ export function AuditPage() {
 
       {/* Chronological Audit Table */}
       <div className="no-print rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-x-auto">
-        {historyFailed || archiveFailed ? (
-          <p role="alert" className="p-10">Could not load audit records.</p>
-        ) : loading || loadingHistory ? (
+        {historyFailed && (
+          <p role="alert" className="p-4">
+            Could not load the session list.{" "}
+            <button type="button" className="underline" onClick={() => retryHistory()}>Retry</button>
+          </p>
+        )}
+        {archiveFailed && (
+          <p role="alert" className="p-4">
+            Could not load archived findings.{" "}
+            <button type="button" className="underline" onClick={() => retryArchive()}>Retry</button>
+          </p>
+        )}
+        {loading || (loadingHistory && !sourceFindings.length) ? (
           <div className="p-10 text-center text-[13px] text-[var(--ink-muted)]">
             Loading archived records…
           </div>
-        ) : filtered.length === 0 ? (
+        ) : !sourceFindings.length && (historyFailed || archiveFailed) ? null : filtered.length === 0 ? (
           <div className="p-10 text-center space-y-2">
             <Notebook className="w-7 h-7 mx-auto text-[var(--sec-audit)] opacity-65" weight="duotone" />
             <div>

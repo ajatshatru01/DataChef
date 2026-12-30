@@ -14,6 +14,19 @@ def test_browser_contract_is_private(client):
     assert "/api/privacy/settings" not in public
 
 
+def test_browser_validation_errors_match_the_api(client):
+    path = "/api/privacy/settings"
+    response = client.put(path, json={"max_column_name_length": 0})
+    assert response.status_code == 422
+    error = ui.schemas.Error.model_validate_json(response.content)
+    assert error.code == "invalid_request"
+    assert "max_column_name_length" in error.detail
+    for methods in ui.frontend_schema()["paths"].values():
+        for operation in methods.values():
+            validation = operation["responses"]["422"]["content"]["application/json"]
+            assert validation["schema"]["$ref"] == "#/components/schemas/Error"
+
+
 def test_browser_response_models(client):
     def validate(endpoint, response):
         assert response.status_code == 200

@@ -1,3 +1,4 @@
+import { useNavigation } from "../../hooks/navigation";
 import { useState } from "react";
 import { motion } from "framer-motion";
 import {
@@ -31,9 +32,8 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export function FloatingDock({ onReset }: { onReset: () => void }) {
+  const { route, setRoute } = useNavigation();
   const {
-    route,
-    setRoute,
     setAuditPreferPast,
     profile,
     theme,
@@ -97,6 +97,8 @@ export function FloatingDock({ onReset }: { onReset: () => void }) {
             return (
               <button
                 key={item.id}
+                aria-label={item.label}
+                aria-current={active ? "page" : undefined}
                 type="button"
                 onClick={() => {
                   if (item.id === "audit") setAuditPreferPast(false);
@@ -134,6 +136,7 @@ export function FloatingDock({ onReset }: { onReset: () => void }) {
         {!profile && (
           <button
             type="button"
+            aria-label={route === "audit" ? "Back to Upload" : "Past Sessions"}
             onClick={() => {
               if (route === "audit") {
                 setRoute("ingestion");
@@ -162,7 +165,7 @@ export function FloatingDock({ onReset }: { onReset: () => void }) {
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          aria-label="Engine and preview settings"
+          aria-label={`${engineShort} — Engine and preview settings`}
           title="Configure provider and preview mode"
           className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[3px] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[11.5px] font-[family-name:var(--font-sans)] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] cursor-pointer transition-colors"
           style={{ backgroundColor: "var(--dock-glass)", backdropFilter: "blur(10px)" }}

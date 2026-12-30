@@ -1,3 +1,5 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createQueryClient } from "../hooks/queries";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -34,7 +36,8 @@ afterEach(() => {
 
 describe("workspace state", () => {
   it("rehydrates active findings and profile on mount using the same workspace headers", async () => {
-    request.mockImplementation(async (url) => {
+    request.mockImplementation(async (input) => {
+      const url = new URL((input as Request).url).pathname;
       if (url === "/api/provider/status") return Response.json({ connected: true });
       if (url === "/api/dataset/profile") return Response.json({ profile, session_id: "active" });
       if (url === "/api/sessions/active") return Response.json({ findings: [live] });
@@ -90,7 +93,7 @@ describe("investigation streams", () => {
       `event: finding\ndata: ${JSON.stringify({ ...live, trigger: "discovery" })}\n\n` +
       'event: error\ndata: {"message":"Offline"}\n\nevent: done\ndata: {"ok":false}\n\n'
     ));
-    render(<DiscoveryPage />);
+    render(<QueryClientProvider client={createQueryClient()}><DiscoveryPage /></QueryClientProvider>);
     const button = screen.getByRole("button", { name: "Run Autonomous Discovery" });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);

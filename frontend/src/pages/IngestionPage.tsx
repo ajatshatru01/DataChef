@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useDatasetQuery, useReplaceDataset } from "../hooks/queries";
+import { useNavigation } from "../hooks/navigation";
+import React, { useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -24,15 +26,10 @@ import {
 import { CornerMarks } from "../components/layout/CornerMarks";
 import { Badge, Button, MonoLabel, type BadgeTone } from "../components/ui/Primitives";
 import { MiniSparkline } from "../components/charts/MiniSparkline";
-import {
-  fetchPreview,
-  fetchSparklines,
-  loadSampleDataset,
-  uploadDatasetFile,
-} from "../lib/api";
+import { fetchPreview, fetchSparklines } from "../lib/api";
 import { formatInt, formatNumber, formatPct, isNumericStats, shortId } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
-import type { ColumnRole, PreviewResponse } from "../types/datachef";
+import type { ColumnRole } from "../types/datachef";
 
 const ROLE_META: Record<ColumnRole, { tone: BadgeTone; colorVar: string; icon: typeof Hash }> = {
   numeric: { tone: "steel", colorVar: "var(--sec-ingestion)", icon: Hash },
@@ -44,14 +41,15 @@ const ROLE_META: Record<ColumnRole, { tone: BadgeTone; colorVar: string; icon: t
 };
 
 export function IngestionPage() {
-  const { profile, sparklines, setDataset, setSparklines, setRoute, pushToast } = useAppStore();
+  const { setRoute } = useNavigation();
+  const { profile, pushToast } = useAppStore();
   const [dragging, setDragging] = useState(false);
   const [loadingLabel, setLoadingLabel] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"schema" | "preview">("schema");
   const [roleFilter, setRoleFilter] = useState<"all" | ColumnRole>("all");
   const [colSearch, setColSearch] = useState("");
   const [expandedCol, setExpandedCol] = useState<string | null>(null);
-  const [preview, setPreview] = useState<PreviewResponse | null>(null);
+
   const [previewPage, setPreviewPage] = useState(0);
   const [showUploader, setShowUploader] = useState(false);
   const [infoHover, setInfoHover] = useState(false);
@@ -59,27 +57,17 @@ export function IngestionPage() {
 
   const PAGE_SIZE = 25;
 
-  useEffect(() => {
-    if (!profile) return;
-    fetchSparklines()
-      .then(setSparklines)
-      .catch(() => {});
-  }, [profile, setSparklines]);
-
-  useEffect(() => {
-    if (!profile || activeTab !== "preview") return;
-    fetchPreview(previewPage * PAGE_SIZE, PAGE_SIZE)
-      .then(setPreview)
-      .catch((err) => pushToast(err.message, "error"));
-  }, [profile, activeTab, previewPage, pushToast]);
+  const { mutateAsync: replaceDataset } = useReplaceDataset();
+  const { data: sparklines = {} } = useDatasetQuery(["sparklines"], fetchSparklines);
+  const { data: preview, isError: previewFailed } = useDatasetQuery(
+    ["preview", previewPage], () => fetchPreview(previewPage * PAGE_SIZE, PAGE_SIZE), activeTab === "preview",
+  );
 
   const handleFile = async (file: File) => {
     setLoadingLabel(`Parsing & profiling ${file.name}…`);
     try {
-      const res = await uploadDatasetFile(file);
-      setDataset(res.profile, res.session_id);
+      const res = await replaceDataset(file);
       setPreviewPage(0);
-      setPreview(null);
       setActiveTab("schema");
       setShowUploader(false);
       pushToast(`Profiled ${res.profile.source_path} (${formatInt(res.profile.row_count)} rows).`, "success");
@@ -93,10 +81,8 @@ export function IngestionPage() {
   const handleSample = async (name: "ecommerce" | "titanic") => {
     setLoadingLabel(`Generating ${name} sample dataset…`);
     try {
-      const res = await loadSampleDataset(name);
-      setDataset(res.profile, res.session_id);
+      const res = await replaceDataset(name);
       setPreviewPage(0);
-      setPreview(null);
       setActiveTab("schema");
       setShowUploader(false);
       pushToast(`Loaded ${res.profile.source_path}.`, "success");
@@ -145,7 +131,7 @@ export function IngestionPage() {
       <div className="min-h-[calc(100vh-64px)] flex flex-col justify-center max-w-[760px] mx-auto px-4 md:px-6 py-4">
         <input
           ref={fileInputRef}
-          type="file"
+          type="file" aria-label="Dataset file"
           accept=".csv,.parquet"
           className="hidden"
           onChange={(e) => {
@@ -239,9 +225,13 @@ export function IngestionPage() {
           onDrop={onDrop}
           onClick={() => !loadingLabel && fileInputRef.current?.click()}
           role="button"
+          aria-busy={!!loadingLabel}
           tabIndex={0}
           onKeyDown={(e) => {
-            if ((e.key === "Enter" || e.key === " ") && !loadingLabel) fileInputRef.current?.click();
+            if ((e.key === "Enter" || e.key === " ") && !loadingLabel) {
+              e.preventDefault();
+              fileInputRef.current?.click();
+            }
           }}
           className={`relative w-full max-w-[640px] mx-auto h-[196px] px-6 flex flex-col items-center justify-center rounded-[3px] border border-dashed cursor-pointer transition-colors ${
             dragging
@@ -374,7 +364,7 @@ export function IngestionPage() {
     <div className="max-w-7xl mx-auto px-4 md:px-6 pt-5 pb-20 space-y-6">
       <input
         ref={fileInputRef}
-        type="file"
+        type="file" aria-label="Dataset file"
         accept=".csv,.parquet"
         className="hidden"
         onChange={(e) => {
@@ -476,6 +466,7 @@ export function IngestionPage() {
           return (
             <button
               key={tab.id}
+              aria-pressed={active}
               type="button"
               onClick={() => setActiveTab(tab.id)}
               className={`relative py-2.5 text-[13px] font-medium cursor-pointer transition-colors ${
@@ -531,7 +522,7 @@ export function IngestionPage() {
             <div className="relative">
               <MagnifyingGlass className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[var(--ink-muted)]" />
               <input
-                value={colSearch}
+                aria-label="Search columns" value={colSearch}
                 onChange={(e) => setColSearch(e.target.value)}
                 placeholder="Filter columns…"
                 className="pl-8 pr-3 py-1.5 w-52 rounded-[3px] border border-[var(--border-hairline)] focus:border-[var(--sec-ingestion)] focus-visible:outline-none bg-[var(--bg-surface)] text-[13px] text-[var(--ink-primary)]"
@@ -573,7 +564,12 @@ export function IngestionPage() {
                             ) : (
                               <span className="w-3.5" />
                             )}
-                            {col.name}
+                            {canExpand ? (
+                              <button type="button" aria-expanded={isExp} onClick={event => {
+                                event.stopPropagation();
+                                setExpandedCol(isExp ? null : col.name);
+                              }}>{col.name}</button>
+                            ) : col.name}
                           </span>
                         </td>
                         <td className="px-4 py-3">
@@ -655,7 +651,7 @@ export function IngestionPage() {
           <div className="rounded-[3px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-auto max-h-[540px]">
             {!preview ? (
               <div className="p-8 text-center text-[13px] text-[var(--ink-muted)]">
-                Loading preview rows…
+                {previewFailed ? "Could not load preview." : "Loading preview rows…"}
               </div>
             ) : (
               <table className="w-full border-collapse text-left min-w-[700px]">

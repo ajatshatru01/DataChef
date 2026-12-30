@@ -1,3 +1,12 @@
+@import "@fontsource/ibm-plex-sans/latin-400.css";
+@import "@fontsource/ibm-plex-sans/latin-400-italic.css";
+@import "@fontsource/ibm-plex-sans/latin-500.css";
+@import "@fontsource/ibm-plex-sans/latin-600.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+@import "@fontsource/literata/latin-400.css";
+@import "@fontsource/literata/latin-400-italic.css";
+@import "@fontsource/literata/latin-600.css";
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
@@ -13,8 +22,8 @@
   --bg-surface-inset: #ece8df;
   --ink-primary: #181614;
   --ink-secondary: #48443e;
-  --ink-muted: #6f6a61;
-  --ink-faint: #a49e94;
+  --ink-muted: #615d56;
+  --ink-faint: #66615b;
   --border-hairline: rgba(24, 22, 20, 0.11);
   --border-strong: rgba(24, 22, 20, 0.23);
 
@@ -65,8 +74,8 @@
   --bg-surface-inset: #0a0b0d;
   --ink-primary: #f2f0ea;
   --ink-secondary: #b7b4ab;
-  --ink-muted: #84817a;
-  --ink-faint: #4d4b46;
+  --ink-muted: #a19d95;
+  --ink-faint: #96928b;
   --border-hairline: rgba(242, 240, 234, 0.1);
   --border-strong: rgba(242, 240, 234, 0.22);
 
@@ -128,12 +137,6 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     transition: background-color 180ms ease, color 180ms ease;
-  }
-
-  /* Hairline focus ring (inside @layer base so utilities like focus-visible:outline-none win) */
-  :focus-visible {
-    outline: 1.5px solid var(--sec-ingestion);
-    outline-offset: 2px;
   }
 }
 
@@ -231,4 +234,9 @@ body::before {
 
 .print-only {
   display: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--sec-ingestion);
+  outline-offset: 2px;
 }

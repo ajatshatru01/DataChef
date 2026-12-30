@@ -273,7 +273,7 @@ export function InvestigatePage() {
             }}
           >
             <CornerMarks active={Boolean(input.trim())} colorVar="var(--sec-investigate)" />
-            <textarea
+            <textarea aria-label="Ask a question about this dataset"
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}

@@ -1,4 +1,9 @@
-import { useEffect } from "react";
+import { BrowserRouter, Navigate } from "react-router";
+import { QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
+import { useNavigation, routes } from "./hooks/navigation";
+import { createQueryClient, useRestoreWorkspace } from "./hooks/queries";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { FloatingDock } from "./components/layout/FloatingDock";
 import { EvidenceDrawer } from "./components/finding/EvidenceDrawer";
@@ -9,69 +14,55 @@ import { IngestionPage } from "./pages/IngestionPage";
 import { InvestigatePage } from "./pages/InvestigatePage";
 import { DiscoveryPage } from "./pages/DiscoveryPage";
 import { AuditPage } from "./pages/AuditPage";
-import { fetchSessionFindings, fetchProfile, fetchProviderStatus, resetServerSession } from "./lib/api";
+import { fetchProviderStatus, resetServerSession } from "./lib/api";
 import { useAppStore } from "./store/useAppStore";
 
 export default function App() {
-  const {
-    route,
-    setRoute,
-    profile,
-    setDataset,
-    clearDataset,
-    setProviderStatus,
-    closeEvidenceDrawer,
-    setSettingsOpen,
-    pushToast,
-  } = useAppStore();
+  const [client] = useState(createQueryClient);
+  return (
+    <ErrorBoundary>
+      <QueryClientProvider client={client}>
+        <BrowserRouter><Workspace /></BrowserRouter>
+      </QueryClientProvider>
+    </ErrorBoundary>
+  );
+}
 
-  // Hydrate provider status + existing server dataset on mount
+function Workspace() {
+  const { route, setRoute } = useNavigation();
+  const { profile, clearDataset, setProviderStatus, pushToast } = useAppStore();
+  const cache = useQueryClient();
+  const restore = useRestoreWorkspace();
+  const provider = useQuery({ queryKey: ["provider"], queryFn: fetchProviderStatus });
   useEffect(() => {
-    let cancelled = false;
-    fetchProviderStatus()
-      .then((status) => { if (!cancelled) setProviderStatus(status); })
-      .catch(() => {});
+    if (provider.data) setProviderStatus(provider.data);
+  }, [provider.data, setProviderStatus]);
 
-    fetchProfile()
-      .then(async (res) => {
-        if (!res || cancelled) return;
-        const { findings } = await fetchSessionFindings(res.session_id);
-        if (!cancelled && !useAppStore.getState().sessionId) {
-          setDataset(res.profile, res.session_id, findings);
-        }
-      })
-      .catch((err) => { if (!cancelled) pushToast(err.message, "error"); });
-    return () => { cancelled = true; };
-  }, [setProviderStatus, setDataset, pushToast]);
-
-  // Hard gate: redirect investigate/discovery back to ingestion if no dataset loaded
-  useEffect(() => {
-    if (!profile && (route === "investigate" || route === "discovery")) {
-      setRoute("ingestion");
-    }
-  }, [profile, route, setRoute]);
-
-  // Minimal shortcut: Escape closes drawers
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        closeEvidenceDrawer();
-        setSettingsOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [closeEvidenceDrawer, setSettingsOpen]);
-
+  const reset = useMutation({ mutationFn: resetServerSession });
   const handleReset = async () => {
     try {
-      const res = await resetServerSession();
+      const res = await reset.mutateAsync();
+      cache.removeQueries({ queryKey: ["dataset"] });
+      void cache.invalidateQueries({ queryKey: ["sessions"] });
       clearDataset(res.session_id);
+      setRoute("ingestion");
       pushToast("Session reset.", "info");
     } catch (err) {
       pushToast(err instanceof Error ? err.message : "Reset failed.", "error");
     }
   };
+
+  if (!route) return <Navigate to={routes.ingestion} replace />;
+  if (restore.isPending) return <main role="status">Restoring workspace…</main>;
+  if (restore.isError) return (
+    <main className="p-8">
+      <p role="alert">Could not restore your workspace.</p>
+      <button className="underline" onClick={() => restore.refetch()}>Retry</button>
+    </main>
+  );
+  if (!profile && (route === "investigate" || route === "discovery")) {
+    return <Navigate to={routes.ingestion} replace />;
+  }
 
   return (
     <MotionConfig reducedMotion="user">

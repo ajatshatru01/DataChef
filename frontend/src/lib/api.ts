@@ -1,17 +1,9 @@
-import type {
-  CandidateFinding,
-  DatasetProfile,
-  Finding,
-  OutboundPayloadPreview,
-  PreviewResponse,
-  PrivacySettings,
-  ProviderStatus,
-  ProviderTestResult,
-  SessionSummary,
-  SparklineData,
-} from "../types/datachef";
+import createClient from "openapi-fetch";
+import type { components, paths } from "../types/api.generated";
+import type { Finding } from "../types/datachef";
 
-const API_BASE = "/api";
+const API_ORIGIN = (import.meta.env.VITE_API_ORIGIN || "").replace(/\/$/, "");
+const API_BASE = API_ORIGIN + "/api";
 
 function workspaceId(key: "browser" | "tab", fresh = false): string {
   const id = crypto.randomUUID();
@@ -48,129 +40,114 @@ function claimTab(id: string): Promise<string> {
 const browserId = workspaceId("browser");
 const tabId = claimTab(workspaceId("tab"));
 
-async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
-  const headers = new Headers(init?.headers);
+async function workspaceHeaders(init?: HeadersInit) {
+  const headers = new Headers(init);
   headers.set("X-DataChef-Browser", browserId);
   headers.set("X-DataChef-Tab", await tabId);
-  return fetch(`${API_BASE}${url}`, { ...init, headers });
+  return headers;
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await apiFetch(url, init);
-  if (!res.ok) {
-    let detail = `Request failed (${res.status})`;
-    try {
-      const body = await res.json();
-      detail = body.detail || body.message || detail;
-    } catch {
-      // ignore non-json error bodies
-    }
-    throw new Error(detail);
+async function send(input: RequestInfo, init?: RequestInit) {
+  try {
+    return await fetch(input, init);
+  } catch (error) {
+    if (init?.signal?.aborted || (input instanceof Request && input.signal.aborted)) throw error;
+    throw new Error("Cannot reach DataChef. Check that the backend is running.", { cause: error });
   }
-  return res.json() as Promise<T>;
 }
 
-export async function fetchProviderStatus(): Promise<ProviderStatus> {
-  return requestJson<ProviderStatus>("/provider/status");
+async function apiFetch(url: string, init?: RequestInit) {
+  return send(API_BASE + url, { ...init, headers: await workspaceHeaders(init?.headers) });
 }
 
-export async function updateProviderSettings(payload: {
-  provider: string;
-  ollama_host?: string;
-  ollama_model?: string;
-  hf_api_key?: string;
-  hf_model_id?: string;
-}): Promise<ProviderStatus> {
-  return requestJson<ProviderStatus>("/provider/settings", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+const client = createClient<paths>({
+  baseUrl: API_ORIGIN || window.location.origin,
+  fetch: async (request) => send(request, { headers: await workspaceHeaders(request.headers) }),
+});
+
+type Schema = components["schemas"];
+
+function failure(status: number, error: unknown) {
+  if (status >= 500) return new Error("DataChef could not complete the request. Try again.");
+  if (error && typeof error === "object" && "detail" in error && typeof error.detail === "string") {
+    return new Error(error.detail);
+  }
+  return new Error(status === 422 ? "Check the submitted values." : `Request failed (${status}).`);
 }
 
-export async function testProviderConnection(payload: {
-  provider: string;
-  ollama_host?: string;
-  ollama_model?: string;
-  hf_api_key?: string;
-  hf_model_id?: string;
-}): Promise<ProviderTestResult> {
-  return requestJson<ProviderTestResult>("/provider/test", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+function json<T>(result: { data?: T; response: Response; error?: unknown }): T {
+  if (!result.response.ok || result.data === undefined) throw failure(result.response.status, result.error);
+  return result.data;
 }
 
-export async function fetchPrivacySettings(): Promise<PrivacySettings> {
-  return requestJson<PrivacySettings>("/privacy/settings");
+export async function fetchProviderStatus() {
+  return json(await client.GET("/api/provider/status"));
 }
 
-export async function updatePrivacySettings(
-  payload: Partial<PrivacySettings>
-): Promise<PrivacySettings> {
-  return requestJson<PrivacySettings>("/privacy/settings", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+export async function updateProviderSettings(body: Schema["ProviderUpdateRequest"]) {
+  return json(await client.PUT("/api/provider/settings", { body }));
 }
 
-export async function fetchOutboundPayloadPreview(payload?: {
-  question?: string;
-  discovery_mode?: boolean;
-}): Promise<OutboundPayloadPreview> {
-  return requestJson<OutboundPayloadPreview>("/privacy/preview", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload ?? {}),
-  });
+export async function testProviderConnection(body: Schema["ProviderUpdateRequest"]) {
+  return json(await client.POST("/api/provider/test", { body }));
 }
 
-export async function uploadDatasetFile(file: File): Promise<{ profile: DatasetProfile; session_id: string }> {
+export async function fetchPrivacySettings() {
+  return json(await client.GET("/api/privacy/settings"));
+}
+
+export async function updatePrivacySettings(body: Schema["PrivacyUpdateRequest"]) {
+  return json(await client.PUT("/api/privacy/settings", { body }));
+}
+
+export async function fetchOutboundPayloadPreview(body: Schema["PayloadPreviewRequest"] = {}) {
+  return json(await client.POST("/api/privacy/preview", { body }));
+}
+
+export async function uploadDatasetFile(file: File) {
   const form = new FormData();
   form.append("file", file);
-  return requestJson("/dataset/upload", { method: "POST", body: form });
+  return json(await client.POST("/api/dataset/upload", {
+    body: { file }, bodySerializer: () => form,
+  }));
 }
 
-export async function loadSampleDataset(name: "ecommerce" | "titanic"): Promise<{ profile: DatasetProfile; session_id: string }> {
-  return requestJson(`/dataset/sample/${name}`, { method: "POST" });
+export async function loadSampleDataset(name: "ecommerce" | "titanic") {
+  return json(await client.POST("/api/dataset/sample/{name}", { params: { path: { name } } }));
 }
 
-export async function fetchProfile(): Promise<{ profile: DatasetProfile; session_id: string } | null> {
-  const res = await apiFetch("/dataset/profile");
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Failed to fetch profile (${res.status})`);
-  return res.json();
+export async function fetchProfile() {
+  const result = await client.GET("/api/dataset/profile");
+  return result.response.status === 404 ? null : json(result);
 }
 
-export async function fetchPreview(offset = 0, limit = 25): Promise<PreviewResponse> {
-  return requestJson<PreviewResponse>(`/dataset/preview?offset=${offset}&limit=${limit}`);
+export async function fetchPreview(offset = 0, limit = 25) {
+  return json(await client.GET("/api/dataset/preview", { params: { query: { offset, limit } } }));
 }
 
-export async function fetchSparklines(): Promise<Record<string, SparklineData>> {
-  return requestJson<Record<string, SparklineData>>("/dataset/sparklines");
+export async function fetchSparklines() {
+  return json(await client.GET("/api/dataset/sparklines"));
 }
 
-export async function fetchDiscoveryCandidates(): Promise<{ candidates: CandidateFinding[]; max_candidates: number }> {
-  return requestJson("/discovery/candidates");
+export async function fetchDiscoveryCandidates() {
+  return json(await client.GET("/api/discovery/candidates"));
 }
 
-export async function fetchSessions(): Promise<{ active_session_id: string; sessions: SessionSummary[] }> {
-  return requestJson("/sessions");
+export async function fetchSessions() {
+  return json(await client.GET("/api/sessions"));
 }
 
-export async function fetchSessionFindings(sessionId: string): Promise<{ session_id: string; is_active: boolean; findings: Finding[] }> {
-  return requestJson(`/sessions/${encodeURIComponent(sessionId)}`);
+export async function fetchSessionFindings(session_id: string) {
+  return json(await client.GET("/api/sessions/{session_id}", { params: { path: { session_id } } }));
 }
 
-export async function resetServerSession(): Promise<{ session_id: string }> {
-  return requestJson("/session/reset", { method: "POST" });
+export async function resetServerSession() {
+  return json(await client.POST("/api/session/reset"));
 }
 
 export async function exportSession(sessionId: string, format: "json" | "md"): Promise<void> {
   const res = await apiFetch(`/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`);
-  if (!res.ok) throw new Error(`Export failed (${res.status})`);
+  if (!res.ok) throw failure(res.status, await res.json().catch(() => null));
   const link = document.createElement("a");
   link.href = URL.createObjectURL(await res.blob());
   link.download = `datachef_${sessionId.slice(0, 8)}.${format}`;
@@ -184,7 +161,7 @@ export interface StreamCallbacks {
   onFinding?: (finding: Finding) => void;
 }
 
-async function consumeSse(url: string, body: object, callbacks: StreamCallbacks, signal?: AbortSignal): Promise<void> {
+async function consumeSse(url: string, body: Schema["InvestigateRequest"] | Schema["DiscoveryRunRequest"], callbacks: StreamCallbacks, signal?: AbortSignal): Promise<void> {
   const runId = crypto.randomUUID();
   const cancel = () => {
     // A proxy can keep the upstream stream open after fetch is aborted.
@@ -208,14 +185,7 @@ async function readStream(url: string, body: object, callbacks: StreamCallbacks,
   });
 
   if (!res.ok || !res.body) {
-    let message = `Stream failed (${res.status})`;
-    try {
-      const err = await res.json();
-      message = err.detail || message;
-    } catch {
-      // ignore
-    }
-    throw new Error(message);
+    throw failure(res.status, await res.json().catch(() => null));
   }
 
   const reader = res.body.getReader();

@@ -1,3 +1,5 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createQueryClient } from "../hooks/queries";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsDrawer } from "../components/settings/SettingsDrawer";
@@ -18,16 +20,18 @@ afterEach(() => {
 
 describe("privacy settings and outbound payload inspector", () => {
   it("loads privacy settings, saves updates, and opens the payload inspector", async () => {
-    request.mockImplementation(async (url, init) => {
-      if (url === "/api/privacy/settings" && !init?.method) {
+    request.mockImplementation(async (input) => {
+      const req = input as Request;
+      const url = new URL(req.url).pathname;
+      if (url === "/api/privacy/settings" && req.method === "GET") {
         return Response.json({
           redact_categorical_values: false,
           max_column_name_length: 128,
           max_categorical_value_length: 200,
         });
       }
-      if (url === "/api/privacy/settings" && init?.method === "PUT") {
-        return Response.json(JSON.parse(String(init.body)));
+      if (url === "/api/privacy/settings" && req.method === "PUT") {
+        return Response.json(await req.json());
       }
       if (url === "/api/privacy/preview") {
         return Response.json({
@@ -63,7 +67,7 @@ describe("privacy settings and outbound payload inspector", () => {
     });
 
     useAppStore.setState({ settingsOpen: true });
-    render(<SettingsDrawer />);
+    render(<QueryClientProvider client={createQueryClient()}><SettingsDrawer /></QueryClientProvider>);
 
     const toggle = await screen.findByRole("switch", { name: "Toggle categorical value redaction" });
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
@@ -73,8 +77,8 @@ describe("privacy settings and outbound payload inspector", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save Privacy Settings" }));
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
-        "/api/privacy/settings",
-        expect.objectContaining({ method: "PUT" })
+        expect.objectContaining({ method: "PUT", url: expect.stringContaining("/api/privacy/settings") }),
+        expect.anything()
       )
     );
 
@@ -88,5 +92,8 @@ describe("privacy settings and outbound payload inspector", () => {
     fireEvent.change(screen.getByPlaceholderText(/Optional question/), { target: { value: "New question" } });
     expect(screen.queryByText(/REMOTE · ollama/)).not.toBeInTheDocument();
     expect(screen.getByText(/Refresh to preview/)).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Close payload inspector" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Outbound/ })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Provider Settings" })).toBeInTheDocument();
   });
 });

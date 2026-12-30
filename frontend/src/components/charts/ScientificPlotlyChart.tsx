@@ -175,7 +175,7 @@ export function ScientificPlotlyChart({ chartJson, height = 300 }: { chartJson: 
   }
 
   return (
-    <div className="w-full rounded-[3px] border border-[var(--border-hairline)] bg-[var(--bg-surface-inset)] overflow-hidden p-1">
+    <div role="figure" aria-label={`Evidence chart with ${parsed.data.length} data series`} className="w-full rounded-[3px] border border-[var(--border-hairline)] bg-[var(--bg-surface-inset)] overflow-hidden p-1">
       <Suspense
         fallback={
           <div

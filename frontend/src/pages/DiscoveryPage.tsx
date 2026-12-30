@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDatasetQuery } from "../hooks/queries";
+import { useMemo, useState } from "react";
 import {
   ChartBar,
   ChartScatter,
@@ -44,8 +45,6 @@ export function DiscoveryPage() {
   const {
     profile,
     sessionId,
-    candidates,
-    setCandidates,
     findings: liveFindings,
     previewFindings,
     runController,
@@ -63,24 +62,12 @@ export function DiscoveryPage() {
   } = useAppStore();
 
   const [checkFilter, setCheckFilter] = useState("all");
-  const [limit, setLimit] = useState(0);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [loadingCandidates, setLoadingCandidates] = useState(false);
-  const findings = mockMode ? previewFindings : liveFindings;
 
-  useEffect(() => {
-    if (!profile) return;
-    setLoadingCandidates(true);
-    fetchDiscoveryCandidates()
-      .then(({ candidates: list, max_candidates }) => {
-        if (useAppStore.getState().profile !== profile) return;
-        setLimit(max_candidates);
-        setCandidates(list);
-        setSelected(new Set());
-      })
-      .catch((err) => pushToast(err.message, "error"))
-      .finally(() => setLoadingCandidates(false));
-  }, [profile, setCandidates, pushToast]);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const findings = mockMode ? previewFindings : liveFindings;
+  const { data, isLoading: loadingCandidates, isError } = useDatasetQuery(["candidates"], fetchDiscoveryCandidates);
+  const candidates = useMemo(() => data?.candidates ?? [], [data]);
+  const limit = data?.max_candidates ?? 0;
 
   const checkCounts = useMemo(() => {
     const counts: Record<string, number> = { all: candidates.length };
@@ -290,7 +277,7 @@ export function DiscoveryPage() {
           </div>
         ) : visibleCandidates.length === 0 ? (
           <div className="p-8 text-center text-[13.5px] text-[var(--ink-muted)]">
-            No candidates matched the active filter.
+            {isError ? "Could not load candidates." : "No candidates matched the active filter."}
           </div>
         ) : (
           <div className="divide-y divide-[var(--border-hairline)]">
@@ -302,6 +289,15 @@ export function DiscoveryPage() {
               return (
                 <div
                   key={`${cand.index}-${cand.check_type}`}
+                  role="checkbox"
+                  aria-checked={checked}
+                  tabIndex={0}
+                  onKeyDown={event => {
+                    if (event.key === " " || event.key === "Enter") {
+                      event.preventDefault();
+                      toggle(cand.index);
+                    }
+                  }}
                   onClick={() => toggle(cand.index)}
                   className={`px-4 py-3.5 flex flex-wrap sm:flex-nowrap items-start sm:items-center gap-3.5 cursor-pointer transition-colors ${
                     checked ? "bg-[var(--sec-discovery-tint)]/60" : "hover:bg-[var(--bg-surface-elevated)]"

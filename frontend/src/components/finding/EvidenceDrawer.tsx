@@ -1,3 +1,4 @@
+import { DialogFocus } from "../ui/DialogFocus";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Copy, DownloadSimple, X } from "@phosphor-icons/react";
 import { useState } from "react";
@@ -21,7 +22,7 @@ export function EvidenceDrawer() {
   return (
     <AnimatePresence>
       {open && finding && (
-        <>
+        <DialogFocus close={closeEvidenceDrawer}>
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -32,8 +33,8 @@ export function EvidenceDrawer() {
             style={{ backgroundColor: "var(--backdrop-scrim)" }}
           />
 
-          <motion.aside
-            role="dialog"
+          <motion.div
+            role="dialog" aria-modal="true"
             aria-label="Evidence Inspector"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
@@ -45,9 +46,9 @@ export function EvidenceDrawer() {
             <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <MonoLabel className="text-[var(--verify-emerald)]">Evidence Inspector</MonoLabel>
-                <h3 className="font-[family-name:var(--font-serif)] text-[18px] leading-snug text-[var(--ink-primary)] mt-1 line-clamp-2">
+                <h2 className="font-[family-name:var(--font-serif)] text-[18px] leading-snug text-[var(--ink-primary)] mt-1 line-clamp-2">
                   {finding.question}
-                </h3>
+                </h2>
               </div>
               <button
                 type="button"
@@ -127,7 +128,9 @@ export function EvidenceDrawer() {
                               </span>
                               <button
                                 type="button"
-                                onClick={() => copy(ev.call_id, ev.call_id, "call_id copied.")}
+                                aria-label="Copy call ID"
+                                disabled={!ev.call_id}
+                                onClick={() => ev.call_id && copy(ev.call_id, ev.call_id, "call_id copied.")}
                                 className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
                               >
                                 {copiedId === ev.call_id ? (
@@ -234,8 +237,8 @@ export function EvidenceDrawer() {
                 </div>
               )}
             </div>
-          </motion.aside>
-        </>
+          </motion.div>
+        </DialogFocus>
       )}
     </AnimatePresence>
   );

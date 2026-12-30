@@ -1,3 +1,4 @@
+import { DialogFocus } from "../ui/DialogFocus";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Copy, DownloadSimple, X } from "@phosphor-icons/react";
 import { useState } from "react";
@@ -21,7 +22,7 @@ export function EvidenceDrawer() {
   return (
     <AnimatePresence>
       {open && finding && (
-        <>
+        <DialogFocus close={closeEvidenceDrawer}>
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -32,8 +33,8 @@ export function EvidenceDrawer() {
             style={{ backgroundColor: "var(--backdrop-scrim)" }}
           />
 
-          <motion.aside
-            role="dialog"
+          <motion.div
+            role="dialog" aria-modal="true"
             aria-label="Evidence Inspector"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
@@ -45,9 +46,9 @@ export function EvidenceDrawer() {
             <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <MonoLabel className="text-[var(--verify-emerald)]">Evidence Inspector</MonoLabel>
-                <h3 className="font-[family-name:var(--font-serif)] text-[18px] leading-snug text-[var(--ink-primary)] mt-1 line-clamp-2">
+                <h2 className="font-[family-name:var(--font-serif)] text-[18px] leading-snug text-[var(--ink-primary)] mt-1 line-clamp-2">
                   {finding.question}
-                </h3>
+                </h2>
               </div>
               <button
                 type="button"
@@ -127,7 +128,9 @@ export function EvidenceDrawer() {
                               </span>
                               <button
                                 type="button"
-                                onClick={() => copy(ev.call_id, ev.call_id, "call_id copied.")}
+                                aria-label="Copy call ID"
+                                disabled={!ev.call_id}
+                                onClick={() => ev.call_id && copy(ev.call_id, ev.call_id, "call_id copied.")}
                                 className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
                               >
                                 {copiedId === ev.call_id ? (
@@ -151,7 +154,8 @@ export function EvidenceDrawer() {
                             </div>
                           )}
 
-                          <pre className="p-2.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-surface-inset)] font-[family-name:var(--font-mono)] text-[10.5px] leading-relaxed text-[var(--ink-secondary)] overflow-x-auto max-h-56">
+                          <pre tabIndex={0} role="region" aria-label={`Result from ${ev.tool_name}`}
+                            className="p-2.5 rounded-[2px] border border-[var(--border-hairline)] bg-[var(--bg-surface-inset)] font-[family-name:var(--font-mono)] text-[10.5px] leading-relaxed text-[var(--ink-secondary)] overflow-x-auto max-h-56">
                             {ev.result_summary || JSON.stringify(ev.result_data, null, 2)}
                           </pre>
                         </div>
@@ -228,14 +232,15 @@ export function EvidenceDrawer() {
                       Download
                     </button>
                   </div>
-                  <pre className="p-3 rounded-[3px] border border-[var(--border-hairline)] bg-[var(--bg-surface-inset)] font-[family-name:var(--font-mono)] text-[10.5px] leading-relaxed text-[var(--ink-secondary)] overflow-x-auto">
+                  <pre tabIndex={0} role="region" aria-label="Finding JSON"
+                    className="p-3 rounded-[3px] border border-[var(--border-hairline)] bg-[var(--bg-surface-inset)] font-[family-name:var(--font-mono)] text-[10.5px] leading-relaxed text-[var(--ink-secondary)] overflow-x-auto">
                     {JSON.stringify(finding, null, 2)}
                   </pre>
                 </div>
               )}
             </div>
-          </motion.aside>
-        </>
+          </motion.div>
+        </DialogFocus>
       )}
     </AnimatePresence>
   );

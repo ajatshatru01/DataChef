@@ -1,3 +1,4 @@
+import { useNavigation } from "../../hooks/navigation";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CaretDown, CaretUp, Check, X } from "@phosphor-icons/react";
@@ -12,7 +13,8 @@ const LABELS: Record<string, string> = {
 };
 
 export function ProgressPill() {
-  const { activeRun, dismissRun, route } = useAppStore();
+  const { route } = useNavigation();
+  const { activeRun, dismissRun } = useAppStore();
   const [expanded, setExpanded] = useState(false);
   const [elapsed, setElapsed] = useState(0);
 
@@ -74,6 +76,7 @@ export function ProgressPill() {
         >
           <button
             type="button"
+            aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
             className="w-full px-3 py-2 flex items-center gap-2.5 cursor-pointer"
           >

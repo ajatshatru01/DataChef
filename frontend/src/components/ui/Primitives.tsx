@@ -82,7 +82,7 @@ export function Badge({
 export function ToastHost() {
   const { toasts, removeToast } = useAppStore();
   return (
-    <div className="flex flex-col items-end gap-2 max-w-sm">
+    <div role="status" aria-live="polite" aria-relevant="additions text" className="flex flex-col items-end gap-2 max-w-sm">
       <AnimatePresence>
         {toasts.map((t) => {
           const borderTone =

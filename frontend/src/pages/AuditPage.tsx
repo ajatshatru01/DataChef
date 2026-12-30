@@ -1,3 +1,5 @@
+import { DialogFocus } from "../components/ui/DialogFocus";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -15,16 +17,22 @@ import { Badge, Button, MonoLabel } from "../components/ui/Primitives";
 import { exportSession, fetchSessionFindings, fetchSessions } from "../lib/api";
 import { formatTimestamp, shortId } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
-import type { Finding, SessionSummary } from "../types/datachef";
+import type { Finding } from "../types/datachef";
 
 type SortKey = "created_at" | "tool_call_count" | "claims";
 
 export function AuditPage() {
   const { sessionId, findings: liveFindings, auditPreferPast, pushToast } = useAppStore();
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [selectedSession, setSelectedSession] = useState<string>("active");
-  const [diskFindings, setDiskFindings] = useState<Finding[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [selectedSession, setSelectedSession] = useState("active");
+  const { data: history, isLoading: loadingHistory, isError: historyFailed, refetch: retryHistory } = useQuery({
+    queryKey: ["sessions", sessionId, liveFindings.length], queryFn: fetchSessions,
+  });
+  const sessions = history?.sessions ?? [];
+  const { data: archive, isLoading: loading, isError: archiveFailed, refetch: retryArchive } = useQuery({
+    queryKey: ["archive", selectedSession], enabled: selectedSession !== "active",
+    queryFn: () => fetchSessionFindings(selectedSession),
+  });
+  const diskFindings = archive?.findings ?? [];
   const autoSelectedRef = useRef(false);
 
   const [query, setQuery] = useState("");
@@ -35,41 +43,11 @@ export function AuditPage() {
   const [activeDetail, setActiveDetail] = useState<Finding | null>(null);
 
   useEffect(() => {
-    fetchSessions()
-      .then((res) => {
-        setSessions(res.sessions);
-        // When entering via "Past Sessions" or when the active session has no findings yet,
-        // open the most recent archived session immediately instead of an empty Active screen.
-        if (!autoSelectedRef.current) {
-          const archived = res.sessions.filter((s) => !s.is_active);
-          if (archived.length > 0 && (auditPreferPast || liveFindings.length === 0)) {
-            setSelectedSession(archived[0].session_id);
-          }
-          autoSelectedRef.current = true;
-        }
-      })
-      .catch(() => {});
-  }, [liveFindings.length, auditPreferPast]);
-
-  useEffect(() => {
-    if (selectedSession === "active") {
-      setDiskFindings([]);
-      return;
-    }
-    setLoading(true);
-    fetchSessionFindings(selectedSession)
-      .then((res) => setDiskFindings(res.findings))
-      .catch((err) => pushToast(err.message, "error"))
-      .finally(() => setLoading(false));
-  }, [selectedSession, pushToast]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setActiveDetail(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    if (!history || autoSelectedRef.current) return;
+    const archived = history.sessions.find(s => !s.is_active);
+    if (archived && (auditPreferPast || !liveFindings.length)) setSelectedSession(archived.session_id);
+    autoSelectedRef.current = true;
+  }, [history, auditPreferPast, liveFindings.length]);
 
   const sourceFindings = selectedSession === "active" ? liveFindings : diskFindings;
 
@@ -87,7 +65,7 @@ export function AuditPage() {
     });
 
     list.sort((a, b) => {
-      let cmp = 0;
+      let cmp: number;
       if (sortKey === "created_at") cmp = (a.created_at || "").localeCompare(b.created_at || "");
       else if (sortKey === "tool_call_count") cmp = a.tool_call_count - b.tool_call_count;
       else cmp = a.numerical_claims.length - b.numerical_claims.length;
@@ -143,7 +121,7 @@ export function AuditPage() {
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex items-center gap-2">
             <span className="text-[12px] font-medium text-[var(--ink-muted)]">Session</span>
-            <select
+            <select aria-label="Session"
               value={selectedSession}
               onChange={(e) => setSelectedSession(e.target.value)}
               className="pl-2.5 pr-7 py-1.5 rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[12.5px] text-[var(--ink-primary)] tabular-nums"
@@ -211,7 +189,7 @@ export function AuditPage() {
 
         <div className="relative">
           <MagnifyingGlass className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[var(--ink-muted)]" />
-          <input
+          <input aria-label="Search findings"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search inquiries…"
@@ -222,11 +200,23 @@ export function AuditPage() {
 
       {/* Chronological Audit Table */}
       <div className="no-print rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-x-auto">
-        {loading ? (
+        {historyFailed && (
+          <p role="alert" className="p-4">
+            Could not load the session list.{" "}
+            <button type="button" className="underline" onClick={() => retryHistory()}>Retry</button>
+          </p>
+        )}
+        {archiveFailed && (
+          <p role="alert" className="p-4">
+            Could not load archived findings.{" "}
+            <button type="button" className="underline" onClick={() => retryArchive()}>Retry</button>
+          </p>
+        )}
+        {loading || (loadingHistory && !sourceFindings.length) ? (
           <div className="p-10 text-center text-[13px] text-[var(--ink-muted)]">
             Loading archived records…
           </div>
-        ) : filtered.length === 0 ? (
+        ) : !sourceFindings.length && (historyFailed || archiveFailed) ? null : filtered.length === 0 ? (
           <div className="p-10 text-center space-y-2">
             <Notebook className="w-7 h-7 mx-auto text-[var(--sec-audit)] opacity-65" weight="duotone" />
             <div>
@@ -305,7 +295,7 @@ export function AuditPage() {
                     </Badge>
                   </td>
                   <td className="px-4 py-3 text-[13.5px] text-[var(--ink-primary)] max-w-[360px] truncate">
-                    {f.question}
+                    <button type="button" className="text-left" onClick={() => setActiveDetail(f)}>{f.question}</button>
                   </td>
                   <td className="px-4 py-3 text-[13px] text-[var(--ink-secondary)] tabular-nums">
                     {f.tool_call_count}
@@ -352,7 +342,7 @@ export function AuditPage() {
       {/* Detail Sheet Drawer on Row Click */}
       <AnimatePresence>
         {activeDetail && (
-          <>
+          <DialogFocus close={() => setActiveDetail(null)}>
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -362,6 +352,7 @@ export function AuditPage() {
               style={{ backgroundColor: "var(--backdrop-scrim)" }}
             />
             <motion.div
+              role="dialog" aria-modal="true" aria-label="Archived finding detail"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
@@ -373,6 +364,7 @@ export function AuditPage() {
                 <MonoLabel className="text-[var(--sec-audit)]">Archived Finding Detail</MonoLabel>
                 <button
                   type="button"
+                  aria-label="Close finding"
                   onClick={() => setActiveDetail(null)}
                   className="p-1.5 rounded-[3px] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
                 >
@@ -381,7 +373,7 @@ export function AuditPage() {
               </div>
               <FindingCard finding={activeDetail} figureIndex={1} defaultExpanded />
             </motion.div>
-          </>
+          </DialogFocus>
         )}
       </AnimatePresence>
     </div>

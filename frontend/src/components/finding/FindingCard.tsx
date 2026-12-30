@@ -200,7 +200,7 @@ export function FindingCard({
                     className="group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] border border-[var(--verify-emerald)]/35 bg-[var(--verify-emerald-tint)] hover:border-[var(--verify-emerald)] text-[12px] tabular-nums text-[var(--verify-emerald)] cursor-pointer transition-colors"
                     title={`Verified via ${claim.source_call_id} → ${claim.result_path}`}
                   >
-                    <span className="opacity-80">{claim.metric_name}:</span>
+                    <span>{claim.metric_name}:</span>
                     <span className="font-medium">
                       {formatNumber(claim.value)}
                       {claim.unit ? ` ${claim.unit}` : ""}

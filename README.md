@@ -256,7 +256,7 @@ HF_INFERENCE_PROVIDER=auto
 <a id="running-the-app"></a>
 ## Running the App
 
-Activate the virtual environment and run `npm ci --prefix frontend` once from the project root. Use Node.js 22 or newer.
+Activate the virtual environment and run `npm ci --prefix frontend` once from the project root. Use Node.js 22.13+ LTS or 24+.
 
 <a id="running-linux-macos"></a>
 ### Linux & macOS
@@ -283,6 +283,25 @@ npm run dev
 Open your browser at `http://localhost:5173`.
 
 Try **Ecommerce Orders** or **Titanic Passengers** to profile a sample and inspect candidates locally. **Run Autonomous Discovery** asks the configured model to rank candidates. **Run Selected** investigates your choices directly. Both respect `DATACHEF_MAX_DISCOVERY_CANDIDATES` (default 6).
+
+### Frontend development and deployment
+
+Run these commands in `frontend/` with Node.js 22.13+ LTS or 24+. After `npm ci`, the UI builds independently using the checked-in TypeScript contracts and bundled fonts.
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start Vite with the local API proxy |
+| `npm run lint` / `npm run typecheck` | Check React hooks and TypeScript |
+| `npm test` | Run Vitest, component tests and basic axe accessibility checks |
+| `npm run check` | Run lint, tests, type checking and production build |
+| `npm run preview` | Preview the build locally on port 4173 |
+| `npm run generate:api` | Regenerate `src/types/api.generated.ts` after backend contract changes |
+
+For regeneration, activate the backend virtual environment first or set `PYTHON` to its interpreter. The generator reads FastAPI routes directly. It combines v1 with internal browser endpoints described in [api/frontend_schema.py](api/frontend_schema.py). The public OpenAPI document stays limited to v1. Commit the generated file with contract changes.
+
+Vite proxies `/api` to `http://127.0.0.1:8000`. Set the shell variable `DATACHEF_PROXY_TARGET` to change the development or preview target. For a separate backend origin, set `VITE_API_ORIGIN` in `frontend/.env.local` before starting Vite or building. Use an origin without the `/api` suffix. The backend must allow the UI origin. Never put secrets in Vite variables.
+
+To serve a production build locally, run `npm run build` and serve `frontend/dist/` at the site root. Proxy `/api/*` to one FastAPI worker with streaming response buffering disabled. Serve `index.html` for application routes such as `/audit` and `/investigate` so direct links and reloads work. Keep the server on localhost because the workspace has no authentication.
 
 ### Sessions and history
 

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useWorkspaceChanging } from "../hooks/queries";
 import {
   ChartBar,
   ChartScatter,
@@ -49,6 +50,7 @@ export function InvestigatePage() {
   } = useAppStore();
 
   const [input, setInput] = useState("");
+  const changing = useWorkspaceChanging();
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const findings = mockMode ? previewFindings : liveFindings;
 
@@ -98,7 +100,7 @@ export function InvestigatePage() {
 
   const submitQuestion = async (raw: string) => {
     const question = raw.trim();
-    if (!question || activeRun.running || providerDisconnected) return;
+    if (!question || changing || activeRun.running || providerDisconnected) return;
     setInput("");
 
     const controller = startRun(question);
@@ -194,7 +196,7 @@ export function InvestigatePage() {
                 <button
                   key={s.tag}
                   type="button"
-                  disabled={activeRun.running || providerDisconnected}
+                  disabled={changing || activeRun.running || providerDisconnected}
                   onClick={() => submitQuestion(s.text)}
                   className="relative group text-left p-4 rounded-[3px] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                 >
@@ -273,7 +275,7 @@ export function InvestigatePage() {
             }}
           >
             <CornerMarks active={Boolean(input.trim())} colorVar="var(--sec-investigate)" />
-            <textarea
+            <textarea aria-label="Ask a question about this dataset"
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -290,7 +292,7 @@ export function InvestigatePage() {
               <Button
                 variant="teal"
                 size="sm"
-                disabled={!input.trim()}
+                disabled={changing || !input.trim()}
                 onClick={() => submitQuestion(input)}
                 className="shrink-0"
               >

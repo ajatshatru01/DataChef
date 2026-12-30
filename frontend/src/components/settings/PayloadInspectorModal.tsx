@@ -1,3 +1,4 @@
+import { DialogFocus } from "../ui/DialogFocus";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -74,7 +75,7 @@ export function PayloadInspectorModal({
   return (
     <AnimatePresence>
       {open && (
-        <>
+        <DialogFocus close={onClose}>
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -85,7 +86,7 @@ export function PayloadInspectorModal({
             style={{ backgroundColor: "var(--backdrop-scrim)" }}
           />
           <motion.div
-            role="dialog"
+            role="dialog" aria-modal="true"
             aria-label="Outbound Model Payload Inspector"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -144,7 +145,7 @@ export function PayloadInspectorModal({
                 </button>
               </div>
               {!discoveryMode && (
-                <input
+                <input aria-label="Optional question for payload preview"
                   value={question}
                   onChange={(e) => {
                     ++requestId.current;
@@ -224,7 +225,7 @@ export function PayloadInspectorModal({
                   {preview.tools.length > 0 && (
                     <details className="text-xs text-[var(--ink-secondary)]">
                       <summary className="cursor-pointer">Tool schemas sent with this request</summary>
-                      <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words">
+                      <pre tabIndex={0} className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words">
                         {JSON.stringify(preview.tools, null, 2)}
                       </pre>
                     </details>
@@ -276,7 +277,7 @@ export function PayloadInspectorModal({
                             </span>
                           </button>
                           {isExpanded && (
-                            <pre className="px-3.5 py-3 border-t border-[var(--border-hairline)] font-[family-name:var(--font-mono)] text-[11px] leading-[1.55] text-[var(--ink-secondary)] whitespace-pre-wrap break-words max-h-[360px] overflow-auto">
+                            <pre tabIndex={0} className="px-3.5 py-3 border-t border-[var(--border-hairline)] font-[family-name:var(--font-mono)] text-[11px] leading-[1.55] text-[var(--ink-secondary)] whitespace-pre-wrap break-words max-h-[360px] overflow-auto">
                               {msg.content}
                             </pre>
                           )}
@@ -288,7 +289,7 @@ export function PayloadInspectorModal({
               )}
             </div>
           </motion.div>
-        </>
+        </DialogFocus>
       )}
     </AnimatePresence>
   );

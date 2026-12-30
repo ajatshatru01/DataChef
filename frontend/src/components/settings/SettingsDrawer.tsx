@@ -1,3 +1,5 @@
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { DialogFocus } from "../ui/DialogFocus";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -55,23 +57,26 @@ export function SettingsDrawer() {
     }
   }, [settingsOpen, providerStatus]);
 
+  const cache = useQueryClient();
+  const privacy = useQuery({
+    queryKey: ["privacy"], queryFn: fetchPrivacySettings, enabled: settingsOpen,
+  });
+  const savePrivacy = useMutation({
+    mutationFn: updatePrivacySettings,
+    onSuccess: data => cache.setQueryData(["privacy"], data),
+  });
+
   useEffect(() => {
-    if (!settingsOpen) return;
-    fetchPrivacySettings()
-      .then((privacy) => {
-        setRedactValues(privacy.redact_categorical_values);
-        setMaxColLen(privacy.max_column_name_length);
-        setMaxValLen(privacy.max_categorical_value_length);
-      })
-      .catch(() => {
-        // Keep current values when backend is unreachable
-      });
-  }, [settingsOpen]);
+    if (!settingsOpen || !privacy.data) return;
+    setRedactValues(privacy.data.redact_categorical_values);
+    setMaxColLen(privacy.data.max_column_name_length);
+    setMaxValLen(privacy.data.max_categorical_value_length);
+  }, [settingsOpen, privacy.data]);
 
   const handleSavePrivacy = async () => {
     setSavingPrivacy(true);
     try {
-      const updated = await updatePrivacySettings({
+      const updated = await savePrivacy.mutateAsync({
         redact_categorical_values: redactValues,
         max_column_name_length: Math.max(4, Math.min(1024, Math.trunc(maxColLen) || 128)),
         max_categorical_value_length: Math.max(4, Math.min(4096, Math.trunc(maxValLen) || 200)),
@@ -123,6 +128,8 @@ export function SettingsDrawer() {
         hf_api_key: hfKey || undefined,
         hf_model_id: hfModel,
       });
+      await cache.cancelQueries({ queryKey: ["provider"] });
+      cache.setQueryData(["provider"], status);
       setProviderStatus(status);
       pushToast(`Provider updated to ${status.provider.toUpperCase()} · ${status.model}`, "success");
       setHfKey("");
@@ -141,7 +148,7 @@ export function SettingsDrawer() {
     <>
     <AnimatePresence>
       {settingsOpen && (
-        <>
+        <DialogFocus close={() => setSettingsOpen(false)}>
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -151,8 +158,8 @@ export function SettingsDrawer() {
             className="no-print fixed inset-0 z-50"
             style={{ backgroundColor: "var(--backdrop-scrim)" }}
           />
-          <motion.aside
-            role="dialog"
+          <motion.div
+            role="dialog" aria-modal="true"
             aria-label="Provider Settings"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
@@ -164,9 +171,9 @@ export function SettingsDrawer() {
             <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between">
               <div>
                 <MonoLabel>Configuration</MonoLabel>
-                <h3 className="font-[family-name:var(--font-serif)] text-[20px] text-[var(--ink-primary)] mt-0.5">
+                <h2 className="font-[family-name:var(--font-serif)] text-[20px] text-[var(--ink-primary)] mt-0.5">
                   Engine &amp; Preview
-                </h3>
+                </h2>
               </div>
               <button
                 type="button"
@@ -256,6 +263,7 @@ export function SettingsDrawer() {
                         />
                         <button
                           type="button"
+                          aria-label={showKey ? "Hide API key" : "Show API key"}
                           onClick={() => setShowKey((v) => !v)}
                           className="absolute right-2.5 top-2.5 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
                         >
@@ -372,7 +380,7 @@ export function SettingsDrawer() {
                   <Button
                     variant="secondary"
                     onClick={handleSavePrivacy}
-                    disabled={savingPrivacy}
+                    disabled={savingPrivacy || !privacy.data || privacy.isFetching}
                     className="w-full"
                   >
                     {savingPrivacy ? (
@@ -431,8 +439,8 @@ export function SettingsDrawer() {
                 </button>
               </div>
             </div>
-          </motion.aside>
-        </>
+          </motion.div>
+        </DialogFocus>
       )}
     </AnimatePresence>
     <PayloadInspectorModal open={inspectorOpen} onClose={() => setInspectorOpen(false)} />

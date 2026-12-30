@@ -1,13 +1,10 @@
 import { create } from "zustand";
 import type {
   AgentStepName,
-  CandidateFinding,
   DatasetProfile,
   Finding,
-  PageRoute,
   ProgressStepEntry,
   ProviderStatus,
-  SparklineData,
   ThemeMode,
 } from "../types/datachef";
 
@@ -37,8 +34,6 @@ interface ActiveRunState {
 interface AppStore {
   theme: ThemeMode;
   toggleTheme: () => void;
-  route: PageRoute;
-  setRoute: (route: PageRoute) => void;
   auditPreferPast: boolean;
   setAuditPreferPast: (prefer: boolean) => void;
   mockMode: boolean;
@@ -46,16 +41,11 @@ interface AppStore {
 
   sessionId: string;
   profile: DatasetProfile | null;
-  sparklines: Record<string, SparklineData>;
   setDataset: (profile: DatasetProfile, sessionId: string, findings?: Finding[]) => void;
-  setSparklines: (sparklines: Record<string, SparklineData>) => void;
   clearDataset: (newSessionId: string) => void;
 
   providerStatus: ProviderStatus | null;
   setProviderStatus: (status: ProviderStatus) => void;
-
-  candidates: CandidateFinding[];
-  setCandidates: (candidates: CandidateFinding[]) => void;
 
   findings: Finding[];
   previewFindings: Finding[];
@@ -89,10 +79,9 @@ const THEME_STORAGE_KEY = "datachef.theme.v3";
 function loadStoredTheme(): ThemeMode {
   try {
     const val = localStorage.getItem(THEME_STORAGE_KEY);
-    return val === "light" ? "light" : "dark";
-  } catch {
-    return "dark";
-  }
+    if (val === "light" || val === "dark") return val;
+  } catch { /* Storage may be disabled. */ }
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
 function loadStoredMockMode(): boolean {
@@ -135,8 +124,6 @@ export const useAppStore = create<AppStore>((set) => ({
       return { theme: next };
     }),
 
-  route: "ingestion",
-  setRoute: (route) => set({ route }),
   auditPreferPast: false,
   setAuditPreferPast: (auditPreferPast) => set({ auditPreferPast }),
 
@@ -152,17 +139,15 @@ export const useAppStore = create<AppStore>((set) => ({
 
   sessionId: "",
   profile: null,
-  sparklines: {},
   setDataset: (profile, sessionId, findings = []) =>
     set((s) => {
       s.runController?.abort();
       return {
-        profile, sessionId, findings, previewFindings: [], candidates: [], sparklines: {},
+        profile, sessionId, findings, previewFindings: [],
         runController: null, activeRun: idleRun,
         evidenceDrawer: { ...s.evidenceDrawer, open: false, finding: null },
       };
     }),
-  setSparklines: (sparklines) => set({ sparklines }),
   clearDataset: (newSessionId) => {
     useAppStore.getState().runController?.abort();
     set({
@@ -172,18 +157,12 @@ export const useAppStore = create<AppStore>((set) => ({
       profile: null,
       sessionId: newSessionId,
       findings: [],
-      candidates: [],
-      sparklines: {},
-      route: "ingestion",
       evidenceDrawer: { open: false, finding: null, activeTab: "evidence", selectedCallId: null, selectedResultPath: null },
     });
   },
 
   providerStatus: null,
   setProviderStatus: (providerStatus) => set({ providerStatus }),
-
-  candidates: [],
-  setCandidates: (candidates) => set({ candidates }),
 
   findings: [],
   previewFindings: [],
